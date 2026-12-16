@@ -1,0 +1,24 @@
+# Datasets and derived images. SLID has no licence that allows redistribution, so it never goes in the repo.
+data/
+
+# Training outputs (checkpoints, splits, old runs). The deployed model lives in web/model/.
+out/
+out_*/
+*.pt
+*.npz
+
+# Local HTTPS certificate and private key, for local testing only. Hosting provides real certificates.
+certs/
+*.pem
+*.key
+
+# Local tools and editor state
+.claude/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.env.*
+.DS_Store
+Thumbs.db

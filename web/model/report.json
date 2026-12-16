@@ -1,0 +1,287 @@
+{
+ "n": {
+  "train": 1727,
+  "val": 446,
+  "test": 444
+ },
+ "thresholds": {
+  "keratitis": 0.520565927028656,
+  "corneal_scar": 0.32999999999999996,
+  "cataract": 0.715,
+  "pterygium": 0.75,
+  "pinguecula": 0.32999999999999996,
+  "red_eye": 0.5199999999999999,
+  "subconj_hemorrhage": 0.6599999999999999,
+  "growth_or_spot": 0.585,
+  "corneal_dystrophy": 0.725,
+  "lens_implant_or_dislocation": 0.75
+ },
+ "stage1_test_slitlamp": {
+  "keratitis": {
+   "n_pos": 30,
+   "auc": 0.9795491143317231,
+   "sensitivity": 0.9333333333333333,
+   "specificity": 0.9927536231884058
+  },
+  "corneal_scar": {
+   "n_pos": 9,
+   "auc": 0.6978288633461047,
+   "sensitivity": 0.0,
+   "specificity": 1.0
+  },
+  "cataract": {
+   "n_pos": 31,
+   "auc": 0.9950011716004061,
+   "sensitivity": 0.9354838709677419,
+   "specificity": 0.9830508474576272
+  },
+  "pterygium": {
+   "n_pos": 22,
+   "auc": 0.9981688927186557,
+   "sensitivity": 0.9545454545454546,
+   "specificity": 0.990521327014218
+  },
+  "pinguecula": {
+   "n_pos": 61,
+   "auc": 0.7826049736763259,
+   "sensitivity": 0.3114754098360656,
+   "specificity": 0.9216710182767625
+  },
+  "red_eye": {
+   "n_pos": 46,
+   "auc": 0.9230391085864104,
+   "sensitivity": 0.6739130434782609,
+   "specificity": 0.9798994974874372
+  },
+  "subconj_hemorrhage": {
+   "n_pos": 26,
+   "auc": 0.9924549135075451,
+   "sensitivity": 0.8461538461538461,
+   "specificity": 0.9880382775119617
+  },
+  "growth_or_spot": {
+   "n_pos": 150,
+   "auc": 0.9470521541950113,
+   "sensitivity": 0.9533333333333334,
+   "specificity": 0.7619047619047619
+  },
+  "corneal_dystrophy": {
+   "n_pos": 44,
+   "auc": 0.9964204545454545,
+   "sensitivity": 0.9545454545454546,
+   "specificity": 0.99
+  },
+  "lens_implant_or_dislocation": {
+   "n_pos": 19,
+   "auc": 0.9993808049535603,
+   "sensitivity": 1.0,
+   "specificity": 0.9905882352941177
+  },
+  "_any_abnormal": {
+   "sensitivity": 0.9411764705882353,
+   "specificity": 0.8055555555555556
+  },
+  "_macro_auc": 0.9311500451461197
+ },
+ "stage1_test_phone_sim": {
+  "keratitis": {
+   "n_pos": 30,
+   "auc": 0.9769726247987117,
+   "sensitivity": 0.9,
+   "specificity": 0.9927536231884058
+  },
+  "corneal_scar": {
+   "n_pos": 9,
+   "auc": 0.6020434227330779,
+   "sensitivity": 0.1111111111111111,
+   "specificity": 0.9977011494252873
+  },
+  "cataract": {
+   "n_pos": 31,
+   "auc": 0.9896118097320941,
+   "sensitivity": 0.7741935483870968,
+   "specificity": 0.9878934624697336
+  },
+  "pterygium": {
+   "n_pos": 22,
+   "auc": 0.9786729857819905,
+   "sensitivity": 0.5909090909090909,
+   "specificity": 0.9881516587677726
+  },
+  "pinguecula": {
+   "n_pos": 61,
+   "auc": 0.7724179257800796,
+   "sensitivity": 0.4098360655737705,
+   "specificity": 0.8955613577023499
+  },
+  "red_eye": {
+   "n_pos": 46,
+   "auc": 0.8771029058335154,
+   "sensitivity": 0.5869565217391305,
+   "specificity": 0.9824120603015075
+  },
+  "subconj_hemorrhage": {
+   "n_pos": 26,
+   "auc": 0.9681634155318366,
+   "sensitivity": 0.6538461538461539,
+   "specificity": 0.9904306220095693
+  },
+  "growth_or_spot": {
+   "n_pos": 150,
+   "auc": 0.9168707482993197,
+   "sensitivity": 0.9066666666666666,
+   "specificity": 0.7551020408163265
+  },
+  "corneal_dystrophy": {
+   "n_pos": 44,
+   "auc": 0.9750000000000001,
+   "sensitivity": 0.8181818181818182,
+   "specificity": 0.9925
+  },
+  "lens_implant_or_dislocation": {
+   "n_pos": 19,
+   "auc": 0.9842724458204334,
+   "sensitivity": 0.8421052631578947,
+   "specificity": 0.9788235294117648
+  },
+  "_any_abnormal": {
+   "sensitivity": 0.8995098039215687,
+   "specificity": 0.7222222222222222
+  },
+  "_macro_auc": 0.9041128284311059
+ },
+ "stage2_test_slitlamp": {
+  "keratitis": {
+   "n_pos": 30,
+   "auc": 0.9817230273752013,
+   "sensitivity": 0.9333333333333333,
+   "specificity": 0.9975845410628019
+  },
+  "corneal_scar": {
+   "n_pos": 9,
+   "auc": 0.6715197956577267,
+   "sensitivity": 0.2222222222222222,
+   "specificity": 0.993103448275862
+  },
+  "cataract": {
+   "n_pos": 31,
+   "auc": 0.9919550105444036,
+   "sensitivity": 0.7419354838709677,
+   "specificity": 0.9854721549636803
+  },
+  "pterygium": {
+   "n_pos": 22,
+   "auc": 0.9981688927186557,
+   "sensitivity": 0.8181818181818182,
+   "specificity": 0.995260663507109
+  },
+  "pinguecula": {
+   "n_pos": 61,
+   "auc": 0.7771262252279245,
+   "sensitivity": 0.39344262295081966,
+   "specificity": 0.8929503916449086
+  },
+  "red_eye": {
+   "n_pos": 46,
+   "auc": 0.9340725365960236,
+   "sensitivity": 0.717391304347826,
+   "specificity": 0.9824120603015075
+  },
+  "subconj_hemorrhage": {
+   "n_pos": 26,
+   "auc": 0.9945712182554288,
+   "sensitivity": 0.7307692307692307,
+   "specificity": 0.9904306220095693
+  },
+  "growth_or_spot": {
+   "n_pos": 150,
+   "auc": 0.9444444444444444,
+   "sensitivity": 0.9466666666666667,
+   "specificity": 0.8095238095238095
+  },
+  "corneal_dystrophy": {
+   "n_pos": 44,
+   "auc": 0.9969886363636364,
+   "sensitivity": 0.9090909090909091,
+   "specificity": 0.9925
+  },
+  "lens_implant_or_dislocation": {
+   "n_pos": 19,
+   "auc": 0.9986377708978328,
+   "sensitivity": 0.8947368421052632,
+   "specificity": 0.9929411764705882
+  },
+  "_any_abnormal": {
+   "sensitivity": 0.9142156862745098,
+   "specificity": 0.9444444444444444
+  },
+  "_macro_auc": 0.9289207558081278
+ },
+ "stage2_test_phone_sim": {
+  "keratitis": {
+   "n_pos": 30,
+   "auc": 0.9873590982286635,
+   "sensitivity": 0.9333333333333333,
+   "specificity": 0.9927536231884058
+  },
+  "corneal_scar": {
+   "n_pos": 9,
+   "auc": 0.740485312899106,
+   "sensitivity": 0.3333333333333333,
+   "specificity": 0.967816091954023
+  },
+  "cataract": {
+   "n_pos": 31,
+   "auc": 0.9901585565882995,
+   "sensitivity": 0.8387096774193549,
+   "specificity": 0.9830508474576272
+  },
+  "pterygium": {
+   "n_pos": 22,
+   "auc": 0.9962300732442912,
+   "sensitivity": 0.7272727272727273,
+   "specificity": 0.9976303317535545
+  },
+  "pinguecula": {
+   "n_pos": 61,
+   "auc": 0.7932628515173565,
+   "sensitivity": 0.5737704918032787,
+   "specificity": 0.8720626631853786
+  },
+  "red_eye": {
+   "n_pos": 46,
+   "auc": 0.8998252130216299,
+   "sensitivity": 0.6521739130434783,
+   "specificity": 0.992462311557789
+  },
+  "subconj_hemorrhage": {
+   "n_pos": 26,
+   "auc": 0.9670592565329408,
+   "sensitivity": 0.5769230769230769,
+   "specificity": 0.9904306220095693
+  },
+  "growth_or_spot": {
+   "n_pos": 150,
+   "auc": 0.9310204081632653,
+   "sensitivity": 0.8733333333333333,
+   "specificity": 0.826530612244898
+  },
+  "corneal_dystrophy": {
+   "n_pos": 44,
+   "auc": 0.9915340909090908,
+   "sensitivity": 0.8636363636363636,
+   "specificity": 0.9925
+  },
+  "lens_implant_or_dislocation": {
+   "n_pos": 19,
+   "auc": 0.9904643962848296,
+   "sensitivity": 0.5263157894736842,
+   "specificity": 0.9976470588235294
+  },
+  "_any_abnormal": {
+   "sensitivity": 0.8848039215686274,
+   "specificity": 0.8333333333333334
+  },
+  "_macro_auc": 0.9287399257389474
+ }
+}

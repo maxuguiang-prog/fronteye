@@ -1,0 +1,40 @@
+{
+ "arch": "mobilenetv3_large_100",
+ "size": 256,
+ "mean": [
+  0.48500001430511475,
+  0.4560000002384186,
+  0.4059999883174896
+ ],
+ "std": [
+  0.2290000021457672,
+  0.2240000069141388,
+  0.22499999403953552
+ ],
+ "labels": [
+  "keratitis",
+  "corneal_scar",
+  "cataract",
+  "pterygium",
+  "pinguecula",
+  "red_eye",
+  "subconj_hemorrhage",
+  "growth_or_spot",
+  "corneal_dystrophy",
+  "lens_implant_or_dislocation"
+ ],
+ "thresholds": {
+  "keratitis": 0.520565927028656,
+  "corneal_scar": 0.32999999999999996,
+  "cataract": 0.715,
+  "pterygium": 0.75,
+  "pinguecula": 0.32999999999999996,
+  "red_eye": 0.5199999999999999,
+  "subconj_hemorrhage": 0.6599999999999999,
+  "growth_or_spot": 0.585,
+  "corneal_dystrophy": 0.725,
+  "lens_implant_or_dislocation": 0.75
+ },
+ "crop": "square centred on cornea, side ~2.7x cornea radius",
+ "trained": "2026-12-16"
+}

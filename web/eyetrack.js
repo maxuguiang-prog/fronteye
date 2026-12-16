@@ -1,0 +1,221 @@
+/* EyeTrack: finds the cornea (dark disc ringed by brighter sclera) in a frame and measures photo quality.
+   Fast radial-symmetry voting: every strong edge whose brightness rises outward votes for a centre one
+   radius "inward"; the (centre, radius) with the most circumference support wins. ~10 ms per frame. */
+"use strict";
+const EyeTrack = (() => {
+  const N = 128;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = N;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  const gray = new Float32Array(N * N), sat = new Float32Array(N * N), tmp = new Float32Array(N * N);
+  const acc = new Float32Array(N * N), box = new Float32Array(N * N);
+
+  function blur(a) {               // 3x3 box blur, in place
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x, l = x ? i - 1 : i, r = x < N - 1 ? i + 1 : i;
+      tmp[i] = (a[l] + a[i] + a[r]) / 3;
+    }
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x, u = y ? i - N : i, d = y < N - 1 ? i + N : i;
+      a[i] = (tmp[u] + tmp[i] + tmp[d]) / 3;
+    }
+  }
+
+  /** Draw region (sx,sy,side) of src into the N x N work buffer. Returns mean brightness 0..255. */
+  function load(src, sx, sy, side, filter) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, N, N);
+    ctx.filter = filter || "none";
+    ctx.drawImage(src, sx, sy, side, side, 0, 0, N, N);
+    ctx.filter = "none";
+    const d = ctx.getImageData(0, 0, N, N).data;
+    let s = 0;
+    for (let i = 0; i < N * N; i++) {
+      const R = d[i * 4], G = d[i * 4 + 1], B = d[i * 4 + 2];
+      const v = 0.299 * R + 0.587 * G + 0.114 * B;
+      const mx = Math.max(R, G, B);
+      gray[i] = v; s += v;
+      sat[i] = mx > 0 ? (mx - Math.min(R, G, B)) / mx : 0;
+    }
+    return s / (N * N);
+  }
+
+  /** Cornea in the loaded buffer: {x, y, r} as fractions of the region side, conf 0..1. */
+  function detect() {
+    const g = Float32Array.from(gray);
+    // clip flash glare so the specular spot doesn't dominate the edges
+    for (let i = 0; i < g.length; i++) if (g[i] > 235) g[i] = 235;
+    blur(g); blur(g);
+    const ex = [], ey = [], ux = [], uy = [];
+    const mags = new Float32Array(N * N);
+    const hist = new Uint32Array(256);
+    for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+      const i = y * N + x;
+      const gx = g[i - N + 1] + 2 * g[i + 1] + g[i + N + 1] - g[i - N - 1] - 2 * g[i - 1] - g[i + N - 1];
+      const gy = g[i + N - 1] + 2 * g[i + N] + g[i + N + 1] - g[i - N - 1] - 2 * g[i - N] - g[i - N + 1];
+      const m = Math.hypot(gx, gy);
+      mags[i] = m;
+      hist[Math.min(255, m | 0)]++;
+    }
+    let cum = 0, mt = 255;
+    const want = 0.12 * (N - 2) * (N - 2);           // keep the strongest 12% of edges
+    for (let k = 255; k >= 0; k--) { cum += hist[k]; if (cum >= want) { mt = k; break; } }
+    mt = Math.max(mt, 10);
+    for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+      const i = y * N + x, m = mags[i];
+      if (m < mt) continue;
+      // ignore edges of black padding (outside the photo) — it looks like a dark disc
+      if (Math.min(gray[i - 2 * N] ?? 255, gray[i + 2 * N] ?? 255, gray[i - 2] ?? 255, gray[i + 2] ?? 255, gray[i]) < 6) continue;
+      const gx = g[i - N + 1] + 2 * g[i + 1] + g[i + N + 1] - g[i - N - 1] - 2 * g[i - 1] - g[i + N - 1];
+      const gy = g[i + N - 1] + 2 * g[i + N] + g[i + N + 1] - g[i - N - 1] - 2 * g[i - N] - g[i - N + 1];
+      ex.push(x); ey.push(y); ux.push(gx / m); uy.push(gy / m);
+    }
+    const cands = [];
+    for (let r = 10; r <= 62; r += 2) {
+      let best = { score: 0, x: 0, y: 0, r };
+      acc.fill(0);
+      for (let k = 0; k < ex.length; k++) {
+        const cx = Math.round(ex[k] - r * ux[k]), cy = Math.round(ey[k] - r * uy[k]);
+        if (cx >= 0 && cy >= 0 && cx < N && cy < N) acc[cy * N + cx] += 1;
+      }
+      // 5x5 window sum (tolerates small radius error / ellipse)
+      for (let y = 0; y < N; y++) {
+        let s = 0;
+        for (let x = -2; x < N + 2; x++) {
+          if (x + 2 < N) s += acc[y * N + x + 2];
+          if (x - 3 >= 0) s -= acc[y * N + x - 3];
+          if (x >= 0 && x < N) tmp[y * N + x] = s;
+        }
+      }
+      for (let x = 0; x < N; x++) {
+        let s = 0;
+        for (let y = -2; y < N + 2; y++) {
+          if (y + 2 < N) s += tmp[(y + 2) * N + x];
+          if (y - 3 >= 0) s -= tmp[(y - 3) * N + x];
+          if (y >= 0 && y < N) box[y * N + x] = s;
+        }
+      }
+      const circ = 2 * Math.PI * r;
+      for (let i = 0; i < N * N; i++) {
+        if (box[i] < 6) continue;
+        const x = i % N, y = (i / N) | 0;
+        const dc = Math.hypot(x / N - 0.5, y / N - 0.5);
+        // fraction of circumference supported, mild preference for central position
+        const sc = (box[i] / circ) * (1 - 0.35 * dc);
+        if (sc > best.score) best = { score: sc, x, y, r };
+      }
+      if (best.score > 0) cands.push(best);
+    }
+    // re-rank: the cornea is a dark disc with bright sclera on BOTH sides (the pupil has iris beside it)
+    let top = null;
+    for (const c of cands) {
+      const inside = ringMean(c.x, c.y, 0.3 * c.r, 0.85 * c.r, false);
+      const outside = ringMean(c.x, c.y, 1.12 * c.r, 1.5 * c.r, true);
+      c.contrast = (outside - inside) / 255;
+      c.outside = outside;
+      c.outsideSat = ringMean(c.x, c.y, 1.12 * c.r, 1.5 * c.r, true, sat);
+      // sclera beside a cornea is bright and near-white under flash; iris beside a pupil is darker or coloured
+      const scleraOk = (outside > 105 ? 1 : outside > 80 ? 0.5 : 0.15) * (c.outsideSat < 0.4 ? 1 : c.outsideSat < 0.5 ? 0.5 : 0.2);
+      c.final = Math.min(c.score, 0.8) * Math.max(0, c.contrast) * (0.7 + 0.6 * c.r / 62) * scleraOk;
+      if (!top || c.final > top.final) top = c;
+    }
+    if (!top) return { found: false, conf: 0 };
+    // pupil-vs-iris: if a clearly larger, roughly concentric disc is also well supported, it's the cornea
+    for (const c of cands) {
+      if (c.r >= 1.5 * top.r && Math.hypot(c.x - top.x, c.y - top.y) < 0.35 * c.r &&
+          c.score > 0.45 * top.score && c.contrast > 0.05) top = c;
+    }
+    let conf = Math.max(0, Math.min(1, top.final * 8));
+    // hard requirements measured on real phone photos: cornea vs sclera contrast >= 0.18, sclera >= 100
+    const scleraBeside = top.contrast >= 0.18 && top.outside >= 100;
+    if (!scleraBeside) conf = Math.min(conf, 0.25);
+    // too close: no sclera anywhere near the centre and the frame is mostly iris-coloured
+    let tooClose = false;
+    if (conf <= 0.3) {
+      const centre = ringMean(N / 2, N / 2, 0, 0.45 * N, false);
+      const edge = ringMean(N / 2, N / 2, 0.45 * N, 0.7 * N, true);
+      tooClose = (centre < 125 && edge < 130 && edge > 25) || (top.contrast > 0.08 && top.outside < 100 && top.outside > 40);
+    }
+    return { found: conf > 0.3, conf, x: top.x / N, y: top.y / N, r: top.r / N, contrast: top.contrast,
+             support: top.score, outside: top.outside, tooClose };
+  }
+
+  function ringMean(cx, cy, r0, r1, sidesOnly, buf = gray) {
+    let s = 0, n = 0;
+    const R = Math.ceil(r1);
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const d = Math.hypot(dx, dy);
+      if (d < r0 || d > r1) continue;
+      if (sidesOnly && Math.abs(dy) > Math.abs(dx) * 0.6) continue;   // sclera is left/right of cornea
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= N || y >= N) continue;
+      s += buf[y * N + x]; n++;
+    }
+    return n ? s / n : 0;
+  }
+
+  /** Laplacian variance inside a disc (fractions of side): higher = sharper. Uses the raw buffer. */
+  function sharpness(cxf = 0.5, cyf = 0.5, rf = 0.37) {
+    let s = 0, s2 = 0, n = 0;
+    const cx = cxf * N, cy = cyf * N, rr = (rf * N) ** 2;
+    for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+      if ((x - cx) ** 2 + (y - cy) ** 2 > rr) continue;
+      const i = y * N + x;
+      const v = 4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - N] - gray[i + N];
+      s += v; s2 += v * v; n++;
+    }
+    return n ? s2 / n - (s / n) ** 2 : 0;
+  }
+
+  function glare(cxf = 0.5, cyf = 0.5, rf = 0.37) {
+    let g = 0, n = 0;
+    const cx = cxf * N, cy = cyf * N, rr = (rf * N) ** 2;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      if ((x - cx) ** 2 + (y - cy) ** 2 > rr) continue;
+      n++; if (gray[y * N + x] > 248) g++;
+    }
+    return n ? g / n : 0;
+  }
+
+  /** Focus of the cornea itself: re-sample a square of 2.4 x radius around the detection (so the measure
+   *  is relative to the eye's size, not the frame), return Laplacian variance. d is in fractions of side. */
+  function focus(src, sx, sy, side, d, filter) {
+    const r = (d && d.found ? d.r : 0.3) * side, cx = sx + (d && d.found ? d.x : 0.5) * side, cy = sy + (d && d.found ? d.y : 0.5) * side;
+    const s = 2.4 * r;
+    load(src, cx - s / 2, cy - s / 2, s, filter);
+    return sharpness(0.5, 0.5, 0.42);
+  }
+
+  /** Detect in a region; if nothing is found, look again in sub-squares for a small (far-away) eye.
+   *  tiles: "centre" (live camera: user aims roughly) or "grid" (uploads: eye can be anywhere). */
+  function detectMulti(src, sx, sy, side, tiles = "centre") {
+    const mean = load(src, sx, sy, side);
+    let d = detect();
+    let gl = d.found ? glare(d.x, d.y, d.r) : glare();
+    if (d.found) return { d, mean, gl };
+    const subs = tiles === "grid"
+      ? [[0.5, 0.5], [0.3, 0.3], [0.7, 0.3], [0.3, 0.7], [0.7, 0.7], [0.5, 0.3], [0.5, 0.7], [0.3, 0.5], [0.7, 0.5]]
+      : [[0.5, 0.5]];
+    for (const k of [0.45, 0.25]) {
+      for (const [cx, cy] of subs) {
+        const s = side * k, x0 = sx + cx * side - s / 2, y0 = sy + cy * side - s / 2;
+        load(src, x0, y0, s);
+        const e = detect();
+        if (e.found) {
+          const g2 = glare(e.x, e.y, e.r);
+          return { d: { ...e, x: (x0 - sx + e.x * s) / side, y: (y0 - sy + e.y * s) / side, r: e.r * s / side, small: true }, mean, gl: g2 };
+        }
+      }
+    }
+    return { d, mean, gl };
+  }
+
+  /** Full quality report for a square region of src. */
+  function analyse(src, sx, sy, side, tiles) {
+    const { d, mean, gl } = detectMulti(src, sx, sy, side, tiles);
+    const f = focus(src, sx, sy, side, d);
+    return { ...d, mean, glare: gl, focus: f, corneaPx: d.found ? 2 * d.r * side : 0 };
+  }
+
+  return { N, load, detect, detectMulti, sharpness, glare, focus, analyse };
+})();

@@ -1,0 +1,542 @@
+/* FrontEye: on-device front-of-eye screening (ONNX Runtime Web, WASM). */
+"use strict";
+
+const COND = {
+  keratitis: { name: "Corneal infection (keratitis / ulcer)", level: "urgent",
+    blurb: "White or grey spot or haze on the cornea, often with redness",
+    advice: "See an eye doctor <b>today, within 24 hours</b>. Untreated infection can scar the cornea in days. Stop wearing contact lenses and bring them with you. Don't use leftover or steroid eye drops unless a doctor tells you to." },
+  corneal_scar: { name: "Corneal scar / opacity", level: "soon",
+    blurb: "Permanent white mark on the cornea",
+    advice: "Book an eye exam within 1–2 weeks. If it is new, painful or getting bigger, it may be an active infection: go <b>today</b>." },
+  cataract: { name: "Cataract", level: "soon",
+    blurb: "Cloudy lens behind the pupil",
+    advice: "Book a routine eye exam. Cataract is treatable with surgery. Go sooner if your vision changed quickly." },
+  pterygium: { name: "Pterygium", level: "soon",
+    blurb: "Wedge of tissue growing from the white of the eye onto the cornea",
+    advice: "Book a routine eye exam. See someone sooner if it is growing towards the pupil or affecting vision. Sunglasses help slow it." },
+  pinguecula: { name: "Pinguecula", level: "routine",
+    blurb: "Yellowish bump on the white of the eye, beside the cornea",
+    advice: "Usually harmless. Mention it at your next eye check. Lubricating drops and sunglasses help." },
+  red_eye: { name: "Red eye (conjunctival injection)", level: "routine",
+    blurb: "Redness of the white of the eye, e.g. conjunctivitis or irritation",
+    advice: "Often conjunctivitis. See a doctor <b>today</b> if there is pain, light sensitivity, blurred vision or you wear contact lenses." },
+  subconj_hemorrhage: { name: "Subconjunctival haemorrhage", level: "routine",
+    blurb: "Bright red patch of blood under the clear surface layer",
+    advice: "Usually harmless and clears in 1–2 weeks. Get checked if it followed an injury, keeps coming back, or you take blood thinners." },
+  growth_or_spot: { name: "Growth, cyst or pigmented spot", level: "soon",
+    blurb: "Nevus (freckle), cyst or tumour on the cornea or conjunctiva",
+    advice: "Have an eye doctor look at it within a few weeks, especially if it is new, growing or changing colour." },
+  corneal_dystrophy: { name: "Corneal dystrophy / degeneration", level: "soon",
+    blurb: "Inherited or age-related deposits or clouding in the cornea",
+    advice: "Book an eye exam to confirm it and to monitor your vision." },
+  lens_implant_or_dislocation: { name: "Lens implant or dislocated lens", level: "routine",
+    blurb: "Artificial lens after cataract surgery, or a lens out of position",
+    advice: "If you have not had cataract surgery, book an eye exam to check the lens position." },
+};
+const LEVEL_RANK = { urgent: 3, soon: 2, routine: 1 };
+
+const $ = (id) => document.getElementById(id);
+let meta = null, session = null, stream = null, src = null;
+const view = { zoom: 1, ox: 0, oy: 0 };
+/** Developer tools (fake camera via ?demo=, cue log) only exist when the site is served from this computer. */
+const DEV = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
+/* ---------------- model ---------------- */
+async function loadModel() {
+  if (session) return;
+  if (!meta) meta = await (await fetch("model/model_meta.json")).json();
+  ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+  ort.env.wasm.numThreads = 1;
+  session = await ort.InferenceSession.create("model/model.onnx", { executionProviders: ["wasm"] });
+}
+
+/* ---------------- sound: speech + beeps ---------------- */
+const Sound = (() => {
+  let ac = null, on = true, last = "", lastAt = 0, beepTimer = null, beepGap = 0, beepHz = 660;
+  const canSpeak = "speechSynthesis" in window;
+  function unlock() {          // must run inside a tap (browser autoplay rules)
+    try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === "suspended") ac.resume(); } catch (e) {}
+    if (canSpeak) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); }
+  }
+  function tone(hz, dur = 0.06, vol = 0.14, type = "sine") {
+    if (!on || !ac) return;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = hz;
+    g.gain.setValueAtTime(vol, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+    o.connect(g).connect(ac.destination);
+    o.start(); o.stop(ac.currentTime + dur + 0.02);
+  }
+  /** Speak a cue. Same cue isn't repeated within `repeat` ms; any cue waits `gap` ms after the last one. */
+  function say(text, { force = false, gap = 1600, repeat = 5000 } = {}) {
+    const now = performance.now();
+    if (!force && ((text === last && now - lastAt < repeat) || now - lastAt < gap)) return;
+    last = text; lastAt = now;
+    if (DEV) (window.__cueLog = window.__cueLog || []).push(Math.round(now) + " " + text);
+    if (!on || !canSpeak) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.08; u.lang = "en-US";
+    speechSynthesis.speak(u);
+  }
+  function loop() {
+    if (!beepGap) { beepTimer = null; return; }
+    if (!(canSpeak && speechSynthesis.speaking)) tone(beepHz);
+    beepTimer = setTimeout(loop, beepGap);
+  }
+  /** Parking-sensor beeps: gap in ms (0 = silent), pitch in Hz. */
+  function beep(gap, hz) { beepGap = gap; beepHz = hz; if (gap && !beepTimer) loop(); }
+  function stop() { beepGap = 0; clearTimeout(beepTimer); beepTimer = null; if (canSpeak) speechSynthesis.cancel(); last = ""; }
+  function shutter() {
+    tone(1500, 0.035, 0.25, "square"); setTimeout(() => tone(1000, 0.07, 0.2, "square"), 45);
+    if (navigator.vibrate) navigator.vibrate([50, 40, 50]);
+  }
+  return { unlock, say, beep, stop, shutter, tone, get on() { return on; }, set on(v) { on = v; if (!v) stop(); } };
+})();
+
+/* ---------------- camera with live guidance + auto-capture ---------------- */
+const TARGET_R = 0.37;            // model framing: cornea radius / crop side (crop = 2.7 x radius)
+const LIVE_R = 0.15;              // camera guide: cornea radius / view side at ~10 cm (2x zoom where available);
+                                  // phones can't focus close enough to fill the frame, so we crop digitally instead
+const GOOD_TICKS = 7;             // ~0.7 s of steady, well-placed, sharp frames before auto-capture
+const FOCUS_MIN_LIVE = 18, FOCUS_BLOCK = 12, FOCUS_WARN = 25;
+const live = { facing: "environment", self: true, good: 0, best: null, bestFocus: 0, timer: 0, prevCue: "", stable: 0, torch: false, torchCap: false, lastSrc: "camera" };
+const bestCanvas = document.createElement("canvas");
+
+async function startCamera() {
+  stopCamera(false);
+  try {
+    const demo = DEV && new URLSearchParams(location.search).get("demo");
+    // same-site relative paths only, never another site's image
+    if (demo && /^[\w\-./]+$/.test(demo) && !demo.includes("..")) stream = await demoStream(demo);
+    else stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: live.facing }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false });
+  } catch (e) {
+    alert("Camera not available (" + e.name + "). Use 'Upload photo' instead. Camera access needs HTTPS.");
+    return false;
+  }
+  const v = $("video");
+  v.srcObject = stream;
+  await v.play();
+  const mirror = live.facing === "user";
+  v.classList.toggle("mirror", mirror);
+  $("overlay").classList.toggle("mirror", mirror);
+  $("camWrap").hidden = false;
+  $("editBox").hidden = true;
+  $("gateCard").hidden = true;
+  const track = stream.getVideoTracks()[0];
+  const caps = track.getCapabilities ? track.getCapabilities() : {};
+  live.torchCap = !!caps.torch;
+  $("btnTorch").hidden = !live.torchCap;
+  if (live.torchCap) setTorch(true);
+  // 2x optical/digital zoom lets the phone stay at a distance where it can still focus
+  if (caps.zoom && caps.zoom.max >= 1.5) {
+    try { await track.applyConstraints({ advanced: [{ zoom: Math.min(2, caps.zoom.max) }] }); } catch (e) {}
+  }
+  live.good = 0; live.best = null; live.bestFocus = 0;
+  Sound.say(live.self ? "Camera on. Hold the phone about 10 centimetres from your eye, and look at the camera." : "Camera on. Point at the eye.", { force: true });
+  tick();
+  return true;
+}
+$("btnCamera").onclick = () => { Sound.unlock(); live.lastSrc = "camera"; startCamera(); loadModel().catch(console.error); };
+
+async function setTorch(on) {
+  const track = stream && stream.getVideoTracks()[0];
+  if (!track) return;
+  try { await track.applyConstraints({ advanced: [{ torch: on }] }); live.torch = on; } catch (e) { live.torch = false; }
+  $("btnTorch").textContent = live.torch ? "🔦 Flash on" : "🔦 Flash off";
+}
+$("btnTorch").onclick = () => setTorch(!live.torch);
+function stopCamera(hide = true) {
+  clearTimeout(live.timer);
+  Sound.beep(0);
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+  if (hide) { $("camWrap").hidden = true; Sound.stop(); }
+}
+$("btnCloseCam").onclick = () => stopCamera();
+$("btnSound").onclick = () => {
+  Sound.unlock();
+  Sound.on = !Sound.on;
+  $("btnSound").textContent = Sound.on ? "🔊 Voice on" : "🔇 Voice off";
+  $("btnSound").setAttribute("aria-pressed", Sound.on);
+};
+$("btnWho").onclick = () => {
+  live.self = !live.self;
+  $("btnWho").textContent = live.self ? "👤 Photographing myself" : "🤝 Photographing someone else";
+  Sound.say(live.self ? "Self mode." : "Helper mode.", { force: true });
+};
+$("btnFlip").onclick = () => { live.facing = live.facing === "environment" ? "user" : "environment"; startCamera(); };
+$("btnShoot").onclick = () => { const v = $("video"); const sq = viewSquare(v); finishCapture(grab(v, sq), null); };
+
+function viewSquare(v) {        // the viewer shows the centre square of the frame (object-fit: cover)
+  const s = Math.min(v.videoWidth, v.videoHeight);
+  return { x: (v.videoWidth - s) / 2, y: (v.videoHeight - s) / 2, s };
+}
+function grab(v, sq, into) {
+  const c = into || document.createElement("canvas");
+  const out = Math.min(sq.s, 1440);
+  c.width = c.height = out;
+  c.getContext("2d").drawImage(v, sq.x, sq.y, sq.s, sq.s, 0, 0, out, out);
+  return c;
+}
+
+/** Turn a quality reading into one instruction. Directions account for camera side and who holds the phone. */
+function cueFor(q) {
+  if (q.mean < 45) return { k: "dark", lvl: 0, text: live.torchCap ? "Too dark. Turn on the flash." : "Too dark. Move to brighter light." };
+  if (q.mean > 228) return { k: "bright", lvl: 1, text: "Too bright. Move back a little." };
+  if (!q.found && q.tooClose) return { k: "back", lvl: 1, text: "Too close. Move back a little." };
+  if (!q.found) return { k: "noeye", lvl: 0, text: "Can't see the eye. Point the camera at the eye." };
+  const ratio = q.r / LIVE_R, dx = q.x - 0.5, dy = q.y - 0.5;
+  const prog = Math.max(0, 1 - Math.abs(Math.log(ratio)) * 1.2) * Math.max(0, 1 - Math.hypot(dx, dy) * 3);
+  if (ratio < 0.42) return { k: "far", lvl: 1, prog, text: "Too far. Move much closer." };
+  if (ratio < 0.72) return { k: "closer", lvl: 2, prog, text: "Move closer." };
+  if (ratio > 1.9) return { k: "back", lvl: 2, prog, text: "Too close. Move back a little." };
+  if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) {
+    let dir;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      // helper with rear camera sees the screen: move toward where the eye appears.
+      // self with rear camera (screen faces away) or front camera (mirror view): left/right swap.
+      const towardImageRight = dx > 0;
+      dir = live.facing === "environment" && !live.self ? (towardImageRight ? "right" : "left") : (towardImageRight ? "left" : "right");
+    } else dir = dy > 0 ? "down" : "up";
+    const small = Math.max(Math.abs(dx), Math.abs(dy)) < 0.2;
+    return { k: "move-" + dir, lvl: small ? 3 : 2, prog, text: (small ? "A little " : "Move ") + dir + "." };
+  }
+  if (q.focus < FOCUS_MIN_LIVE) return { k: "focus", lvl: 3, prog, text: "Hold still. Focusing." };
+  if (q.glare > 0.14) return { k: "glare", lvl: 3, prog, text: "Tilt the phone slightly to move the glare." };
+  return { k: "good", lvl: 4, prog: 1, text: "Perfect. Hold still." };
+}
+
+function tick() {
+  if (!stream) return;
+  const v = $("video");
+  const t0 = performance.now();
+  if (v.readyState >= 2 && v.videoWidth) {
+    const sq = viewSquare(v);
+    const q = EyeTrack.analyse(v, sq.x, sq.y, sq.s);
+    const cue = cueFor(q);
+    drawOverlay(q, cue);
+    $("camGuide").className = "guide l" + cue.lvl;
+    $("cueText").textContent = cue.k === "good" ? `Hold still… ${Math.max(1, GOOD_TICKS - live.good)}` : cue.text;
+    // speak only once a cue has held for 2 readings, so jitter doesn't cause chatter
+    live.stable = cue.k === live.prevCue ? live.stable + 1 : 0;
+    live.prevCue = cue.k;
+    if (live.stable === 1 || (live.stable > 1 && cue.k !== "good")) Sound.say(cue.text);
+    Sound.beep([0, 900, 520, 260, 110][cue.lvl], [0, 440, 560, 720, 940][cue.lvl]);
+    if (cue.k === "good") {
+      live.good++;
+      if (q.focus > live.bestFocus) { live.bestFocus = q.focus; live.best = { canvas: grab(v, sq, bestCanvas), q }; }
+      if (live.good >= GOOD_TICKS) {
+        const img = live.best.canvas, det = live.best.q;
+        const copy = document.createElement("canvas");
+        copy.width = copy.height = img.width;
+        copy.getContext("2d").drawImage(img, 0, 0);
+        return finishCapture(copy, det);
+      }
+    } else {
+      live.good = Math.max(0, live.good - 2);      // brief wobble doesn't reset progress completely
+      if (!live.good) { live.best = null; live.bestFocus = 0; }
+    }
+    $("meterFill").style.width = Math.round(100 * (cue.k === "good" ? 0.6 + 0.4 * live.good / GOOD_TICKS : 0.6 * (cue.prog || 0))) + "%";
+  }
+  live.timer = setTimeout(tick, Math.max(40, 110 - (performance.now() - t0)));
+}
+
+function drawOverlay(q, cue) {
+  const c = $("overlay"), g = c.getContext("2d");
+  g.clearRect(0, 0, c.width, c.height);
+  if (!q.found) return;
+  g.strokeStyle = cue.lvl >= 4 ? "#3ddc84" : "rgba(255,255,255,.85)";
+  g.lineWidth = 3;
+  g.beginPath();
+  g.arc(q.x * c.width, q.y * c.height, q.r * c.width, 0, 2 * Math.PI);
+  g.stroke();
+}
+
+/** Test mode (?demo=<image url>): a fake camera that starts far away, off-centre and blurred,
+ *  then drifts into the right spot, so the guidance + auto-capture can be checked without a camera. */
+async function demoStream(url) {
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+  const c = document.createElement("canvas");
+  c.width = 960; c.height = 720;
+  const g = c.getContext("2d");
+  const t0 = performance.now();
+  const s0 = Math.min(img.width, img.height);
+  (function frame() {
+    const t = Math.min(1, (performance.now() - t0) / 7000);           // 7 s path into position
+    const e = 1 - (1 - t) ** 2;
+    const scale = (0.35 + 0.65 * e) * (720 / s0) * (window.__demoZoom || 1);  // starts small (too far)
+    const ox = (1 - e) * 260 + (window.__demoDx || 0), oy = (1 - e) * -120;
+    g.filter = t < 0.55 ? `blur(${(3 * (0.55 - t) / 0.55).toFixed(1)}px)` : (window.__demoBlur ? `blur(${window.__demoBlur}px)` : "none");
+    g.fillStyle = "#c9a38c"; g.fillRect(0, 0, c.width, c.height);
+    const w = img.width * scale, h = img.height * scale;
+    g.drawImage(img, c.width / 2 - w / 2 + ox, c.height / 2 - h / 2 + oy, w, h);
+    g.filter = "none";
+    if (c.isConnected !== undefined) requestAnimationFrame(frame);
+  })();
+  return c.captureStream(30);
+}
+
+function finishCapture(canvas, det) {
+  Sound.beep(0);
+  Sound.shutter();
+  Sound.say("Photo taken. Checking it now.", { force: true });
+  $("cameraBox").classList.add("flash-anim");
+  setTimeout(() => $("cameraBox").classList.remove("flash-anim"), 400);
+  stopCamera(false);
+  setTimeout(() => { $("camWrap").hidden = true; }, 350);
+  const img = new Image();
+  img.onload = () => { startEdit(img); analyse(); };
+  img.src = canvas.toDataURL("image/jpeg", 0.95);
+}
+
+/* ---------------- upload + crop editor ---------------- */
+const UPLOAD_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+const UPLOAD_MAX_BYTES = 30 * 1024 * 1024, UPLOAD_MAX_SIDE = 4096;
+$("file").onchange = (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  if (f.type && !UPLOAD_TYPES.includes(f.type)) { alert("Please choose a JPEG, PNG, WebP or HEIC photo."); return; }
+  if (f.size > UPLOAD_MAX_BYTES) { alert("That file is too large (over 30 MB). Please choose a normal phone photo."); return; }
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    if (!img.naturalWidth || !img.naturalHeight) { alert("That photo couldn't be read."); return; }
+    startEdit(shrink(img));
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); alert("That file couldn't be opened as a photo. If it's HEIC, try sending it as JPEG."); };
+  img.src = url;
+  live.lastSrc = "upload";
+  Sound.unlock();
+  loadModel().catch(console.error);
+};
+/** Very large photos are scaled down (long side 4096 px) so a phone doesn't run out of memory. */
+function shrink(img) {
+  const w = img.naturalWidth, h = img.naturalHeight, k = UPLOAD_MAX_SIDE / Math.max(w, h);
+  if (k >= 1) return img;
+  const c = document.createElement("canvas");
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+function startEdit(img) {
+  src = img;
+  view.zoom = 1; view.ox = 0; view.oy = 0;
+  const found = autoCentre();
+  $("zoom").value = view.zoom;
+  $("editHint").textContent = found
+    ? "Centred on the eye automatically. Drag or zoom if the circle isn't on the cornea."
+    : "Couldn't find the eye automatically. Drag and zoom so the cornea just fills the circle.";
+  $("editBox").hidden = false;
+  $("resultCard").hidden = true;
+  $("gateCard").hidden = true;
+  draw();
+  $("editBox").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+/** Find the cornea in the whole photo and frame it the way the model was trained (cornea ≈ 74% of the square). */
+function autoCentre() {
+  const side = Math.max(src.width, src.height);
+  const sx = (src.width - side) / 2, sy = (src.height - side) / 2;
+  let d = EyeTrack.detectMulti(src, sx, sy, side, "grid").d;
+  if (!d.found) return false;
+  // refine on a tighter square around the first estimate
+  const s2 = Math.min(side, d.r * side * 4), cx = sx + d.x * side, cy = sy + d.y * side;
+  EyeTrack.load(src, cx - s2 / 2, cy - s2 / 2, s2);
+  const d2 = EyeTrack.detect();
+  if (d2.found && Math.abs(d2.r * s2 / (d.r * side) - 1) < 0.4) d = { x: (cx - s2 / 2 + d2.x * s2 - sx) / side, y: (cy - s2 / 2 + d2.y * s2 - sy) / side, r: d2.r * s2 / side };
+  const rPx = d.r * side;
+  view.zoom = Math.min(6, Math.max(0.5, Math.min(src.width, src.height) / (rPx / TARGET_R)));
+  view.ox = sx + d.x * side - src.width / 2;
+  view.oy = sy + d.y * side - src.height / 2;
+  return true;
+}
+function cropRect() {           // square region of the source shown in the viewer
+  const side = Math.min(src.width, src.height) / view.zoom;
+  const cx = src.width / 2 + view.ox, cy = src.height / 2 + view.oy;
+  return { x: cx - side / 2, y: cy - side / 2, side };
+}
+function draw() {
+  const c = $("editCanvas"), g = c.getContext("2d");
+  const r = cropRect();
+  g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(src, r.x, r.y, r.side, r.side, 0, 0, c.width, c.height);
+}
+$("zoom").oninput = (e) => { view.zoom = +e.target.value; draw(); };
+(() => {
+  const el = $("editCanvas");
+  let drag = null;
+  el.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy }; el.setPointerCapture(e.pointerId); });
+  el.addEventListener("pointermove", (e) => {
+    if (!drag || !src) return;
+    const k = cropRect().side / el.getBoundingClientRect().width;
+    view.ox = drag.ox - (e.clientX - drag.x) * k;
+    view.oy = drag.oy - (e.clientY - drag.y) * k;
+    draw();
+  });
+  el.addEventListener("pointerup", () => (drag = null));
+  el.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    view.zoom = Math.min(6, Math.max(0.5, view.zoom * (e.deltaY < 0 ? 1.08 : 0.93)));
+    $("zoom").value = view.zoom; draw();
+  }, { passive: false });
+})();
+$("btnRetake").onclick = () => { $("editBox").hidden = true; $("resultCard").hidden = true; };
+
+/* ---------------- photo gate: refuse photos the model can't judge ---------------- */
+const CORNEA_PX_BLOCK = 100, CORNEA_PX_WARN = 160;  // cornea diameter in original-photo pixels
+function checkPhoto() {
+  let r = cropRect();
+  let q = EyeTrack.analyse(src, r.x, r.y, r.side, "grid");
+  const problems = [], warns = [];
+  if (q.found) {
+    // if the crop is clearly off, re-frame on the detected cornea so the model sees what it was trained on
+    const ratio = q.r / TARGET_R, off = Math.hypot(q.x - 0.5, q.y - 0.5);
+    const cornea = 2 * q.r * r.side;
+    if (cornea >= CORNEA_PX_BLOCK && (ratio < 0.75 || ratio > 1.35 || off > 0.15)) {
+      view.ox += (q.x - 0.5) * r.side;
+      view.oy += (q.y - 0.5) * r.side;
+      view.zoom = Math.min(6, Math.max(0.5, view.zoom * ratio));
+      $("zoom").value = view.zoom;
+      draw();
+      r = cropRect();
+      q = EyeTrack.analyse(src, r.x, r.y, r.side, "grid");
+      warns.push("The crop was re-centred on the cornea automatically.");
+    }
+  }
+  const corneaPx = q.found ? 2 * q.r * r.side : 0;
+  if (q.mean < 40) problems.push({ k: "dark", text: "Photo is too dark. Turn on the flashlight and retake." });
+  else if (q.mean > 230) problems.push({ k: "bright", text: "Photo is overexposed. Move the phone back a little and retake." });
+  if (!q.found) problems.push({ k: "noeye", text: "Can't find the eye. Fill the circle with the coloured part of the eye and retake." });
+  else if (corneaPx < CORNEA_PX_BLOCK) problems.push({ k: "far", text: "Photo is too far away: the eye is too small. Move the phone closer, to about 10 cm, and retake." });
+  else if (corneaPx < CORNEA_PX_WARN) warns.push("The eye is quite small in this photo. Move a little closer next time.");
+  if (q.found && q.focus < FOCUS_BLOCK) problems.push({ k: "blur", text: "Photo is too blurry. Hold the phone steady, tap to focus and retake." });
+  else if (q.found && q.focus < FOCUS_WARN) warns.push("The photo is slightly blurry.");
+  if (q.found && q.glare > 0.18) warns.push("Large flash glare on the cornea. Tilt the phone slightly so the reflection moves off the centre.");
+  return { problems, warns, q };
+}
+
+let pendingWarns = [];
+function showGate(problems) {
+  const TITLE = { blur: "Photo is too blurry", far: "Photo is too far away", dark: "Photo is too dark",
+    bright: "Photo is overexposed", noeye: "Can't find the eye" };
+  $("gateTitle").textContent = problems.length === 1 ? TITLE[problems[0].k]
+    : problems.map((p) => TITLE[p.k]).join(" · ");
+  $("gateList").innerHTML = problems.map((p) => `<li>${p.text}</li>`).join("");
+  $("gateCard").hidden = false;
+  $("resultCard").hidden = true;
+  $("gateCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  Sound.say(problems[0].text, { force: true });
+}
+$("btnGateRetake").onclick = () => {
+  $("gateCard").hidden = true;
+  if (live.lastSrc === "camera") { Sound.unlock(); startCamera(); $("capture").scrollIntoView({ behavior: "smooth" }); }
+  else $("file").click();
+};
+$("btnGateAnyway").onclick = () => { $("gateCard").hidden = true; runModel(pendingWarns.concat(["Analysed despite a failed photo check. Treat this result with extra caution."])); };
+
+/* ---------------- inference ---------------- */
+function analyse() {
+  const chk = checkPhoto();
+  pendingWarns = chk.warns.concat(chk.problems.map((p) => p.text));
+  if (chk.problems.length) return showGate(chk.problems);
+  $("gateCard").hidden = true;
+  runModel(chk.warns);
+}
+$("btnAnalyse").onclick = () => analyse();
+
+async function runModel(warns) {
+  const btn = $("btnAnalyse");
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>Analysing…';
+  try {
+    await loadModel();
+    const n = meta.size;
+    const c = document.createElement("canvas");
+    c.width = c.height = n;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    const r = cropRect();
+    g.fillStyle = "#000"; g.fillRect(0, 0, n, n);
+    g.imageSmoothingQuality = "high";
+    g.drawImage(src, r.x, r.y, r.side, r.side, 0, 0, n, n);
+    const px = g.getImageData(0, 0, n, n).data;
+    const data = new Float32Array(3 * n * n);
+    for (let i = 0; i < n * n; i++) for (let ch = 0; ch < 3; ch++)
+      data[ch * n * n + i] = (px[i * 4 + ch] / 255 - meta.mean[ch]) / meta.std[ch];
+    const out = await session.run({ image: new ort.Tensor("float32", data, [1, 3, n, n]) });
+    const probs = Array.from(out.probs.data);
+    render(probs, warns);
+  } catch (e) {
+    console.error(e);
+    alert("Could not run the model: " + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Analyse";
+  }
+}
+
+function render(probs, warns) {
+  const rows = meta.labels.map((l, i) => ({ l, p: probs[i], t: meta.thresholds[l], info: COND[l] }));
+  rows.forEach((r) => (r.flag = r.p >= r.t));
+  const flagged = rows.filter((r) => r.flag).sort((a, b) => LEVEL_RANK[b.info.level] - LEVEL_RANK[a.info.level] || b.p / b.t - a.p / a.t);
+  $("quality").innerHTML = warns.map((w) => `<div class="warn">⚠️ ${w}</div>`).join("");
+
+  let cls, head, body;
+  if (!flagged.length) {
+    cls = "ok"; head = "No front-of-eye condition flagged";
+    body = "None of the 10 conditions passed its threshold. This is not a guarantee. See an eye doctor if you have symptoms.";
+  } else {
+    const top = flagged[0].info.level;
+    cls = top === "urgent" ? "urgent" : top === "soon" ? "soon" : "ok";
+    head = top === "urgent" ? "Possible corneal infection: see an eye doctor today"
+      : top === "soon" ? "Signs worth an eye exam" : "Minor surface findings";
+    body = "Flagged: " + flagged.map((r) => r.info.name).join(", ") + ".";
+  }
+  if (warns.length) body += " Photo quality was low, so retake it and check again before relying on this.";
+  if (live.lastSrc === "camera") Sound.say(head + ".", { force: true });
+  $("triage").className = "triage " + cls;
+  $("triage").innerHTML = `<h3>${head}</h3><p>${body}</p>`;
+
+  const order = [...rows].sort((a, b) => b.flag - a.flag || b.p / b.t - a.p / a.t);
+  const pos = (v) => Math.min(100, 100 * Math.sqrt(v));     // sqrt scale keeps small thresholds visible
+  $("bars").innerHTML = order.map((r) =>
+    `<div class="bar ${r.flag ? "flag" : ""} ${r.info.level === "urgent" ? "urgent" : ""}">
+      <div class="name">${r.info.name}${r.flag ? " ●" : ""}<br><small>${r.info.blurb}</small></div>
+      <div class="val">${(100 * r.p).toFixed(0)}%</div>
+      <div class="track"><div class="fill"></div><div class="thr" title="threshold"></div></div>
+    </div>`).join("");
+  // widths set from script, not inline style attributes, so the Content-Security-Policy can forbid inline styles
+  $("bars").querySelectorAll(".bar").forEach((el, i) => {
+    el.querySelector(".fill").style.width = pos(order[i].p) + "%";
+    el.querySelector(".thr").style.left = pos(order[i].t) + "%";
+  });
+  $("adviceBody").innerHTML = (flagged.length ? flagged : []).map((r) => `<p><b>${r.info.name}:</b> ${r.info.advice}</p>`).join("")
+    + `<p><b>Always go the same day if:</b> eye pain, light sensitivity, a white spot on the cornea, discharge, sudden blurred vision, an injury or chemical splash, or redness while wearing contact lenses.</p>`;
+  $("resultCard").hidden = false;
+  $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/* ---------------- static content ---------------- */
+$("condList").innerHTML = Object.values(COND).map((c) => `<li><b>${c.name}</b>: ${c.blurb}</li>`).join("");
+
+(async () => {
+  try {
+    meta = await (await fetch("model/model_meta.json")).json();
+    const rep = await (await fetch("model/report.json")).json();
+    const m = rep.stage2_test_phone_sim, s = rep.stage2_test_slitlamp;
+    const f = (v) => (v == null ? "–" : v.toFixed(2));
+    const rowsHtml = meta.labels.map((l) => `<tr><td>${COND[l].name}</td><td>${m[l].n_pos}</td><td>${f(s[l].auc)}</td><td>${f(m[l].auc)}</td><td>${f(m[l].sensitivity)}</td><td>${f(m[l].specificity)}</td></tr>`).join("");
+    let real = "";
+    try {
+      const rc = await (await fetch("model/real_phone_check.json")).json();
+      real = `<p class="small"><b>Real smartphone photos (9 images from Li et al. 2025):</b> ${rc.filter((r) => r.ok).length}/${rc.length} matched the reference label, framed the way this app frames a photo. Corneal infection was caught in 1 of 3, and the healthy eye was wrongly flagged. These photos are tiny (about 150 px), and the model has never been trained on a real phone photo, so treat any result as a prompt to see an eye professional, not as a diagnosis.</p>`;
+    } catch (_) {}
+    $("metrics").innerHTML = `<table><caption>Held-out test set (${rep.n.test} images, eyes not seen in training). Sens/Spec at the app's thresholds, on simulated phone photos.</caption>
+      <tr><th>Condition</th><th>n</th><th>AUC slit-lamp</th><th>AUC phone-sim</th><th>Sens</th><th>Spec</th></tr>${rowsHtml}
+      <tr><td><b>Any abnormality</b></td><td></td><td></td><td></td><td>${f(m._any_abnormal.sensitivity)}</td><td>${f(m._any_abnormal.specificity)}</td></tr></table>${real}`;
+  } catch (e) {
+    $("metrics").textContent = "Test results not available.";
+  }
+})();
