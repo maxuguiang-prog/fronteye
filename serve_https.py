@@ -83,6 +83,8 @@ def read_headers_file():
         if not line[0].isspace():
             cur = (line.strip(), [])
             rules.append(cur)
+        elif line.strip().startswith("!"):
+            continue   # "! Header" detaches a header the host adds; nothing to do locally
         elif cur and ":" in line:
             k, v = line.strip().split(":", 1)
             cur[1].append((k.strip(), v.strip()))
