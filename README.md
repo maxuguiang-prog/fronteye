@@ -75,17 +75,47 @@ Keep a separate set of phone photos, ideally from different patients, to measure
 - Test without a camera: `http://localhost:8765/?demo=<image url>` simulates a camera drifting into position.
   The detector test helpers are in `train/detector_harness.js`.
 
-## Deployment (Cloudflare Pages + Cloudflare Access)
-The site is static. The model runs in the visitor's browser, so nothing needs a server.
-- **Cloudflare Pages** serves `web/` from the private GitHub repo. Settings: build command *(none)*, build output directory `web`. Every push to `main` redeploys.
-- **HTTPS:** Cloudflare issues and renews the certificate for `*.pages.dev` and any custom domain. The self-signed certificate made by `serve_https.py` is for testing on your own Wi-Fi only. It is git-ignored and never deployed.
-- **Access:** a Cloudflare Access application covers `<project>.pages.dev` and `*.<project>.pages.dev` (preview builds). Its policy allows only listed emails, which sign in with a one-time code sent by email.
+## Deployment (Cloudflare Pages, free plan)
+Live at https://fronteye.pages.dev. The site is static: the model runs in the visitor's browser, so nothing needs a server.
+- **Cloudflare Pages and CDN:** Pages serves `web/` from the private GitHub repo through Cloudflare's global CDN. Settings: build command *(none)*, build output directory `web`. Every push to `main` redeploys.
+- **HTTPS:**
+  - Plain `http://` gets a 301 redirect to `https://`.
+  - The certificate is issued and renewed by Cloudflare.
+  - HSTS is sent with `max-age=63072000; includeSubDomains; preload`.
+  - The whole `.dev` domain is on browsers' built-in HTTPS-only (HSTS preload) list, so browsers never use plain HTTP for it.
+  - The self-signed certificate from `serve_https.py` is for testing on your own Wi-Fi only. It is git-ignored and never deployed.
+- **Edge filter (WAF-style):** `functions/_middleware.js` is a Pages Function that runs in front of every request. It:
+  - allows only the site's own hostnames (421 for anything else)
+  - allows only GET and HEAD (405 otherwise) and rejects request bodies
+  - caps path and query length (400 or 414)
+  - allows only a strict character set in paths and query parameters, so `<script>`, quotes, NUL and encoded slashes all get a 400
+  - returns 404 for scanner paths: dotfiles, `.git`, `.env`, `wp-admin`, `*.php`, `_headers`, `/functions`
+
+  Cloudflare's *managed* WAF, rate limiting and bot rules need a custom domain on a Cloudflare zone, which pages.dev can't be.
+- **Optional password gate:** in Cloudflare, go to Pages, then fronteye, then Settings, then **Variables and Secrets**, and add a **Secret** named `GATE_PASSWORD_SHA256`. Its value is the SHA-256 hex of your chosen password. After the next deploy, every page asks for a username (anything) and that password. This uses HTTP Basic auth over HTTPS, with a constant-time compare, and pages are marked `no-store` so shared caches don't keep them. A malformed secret blocks the site (503) rather than opening it. To get the hash in PowerShell:
+  ```
+  $p = Read-Host -AsSecureString; $b = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($p)); -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($b)) | % { $_.ToString('x2') })
+  ```
+  Cloudflare Access (email one-time codes) would be stronger, but turning on Zero Trust asks for a payment method.
+- **DNS:** `fronteye.pages.dev` is Cloudflare's own name, so there are no DNS records to manage. If you add your own domain later, harden it:
+  - Use Cloudflare as the DNS host and **proxy** (orange-cloud) the site record, so the CDN and WAF sit in front.
+  - Turn on **DNSSEC** and add the DS record at your registrar.
+  - Add **CAA** records that allow only the certificate authorities Cloudflare uses.
+  - Set SSL/TLS mode to **Full (strict)**, turn on *Always Use HTTPS*, and set minimum TLS to 1.2.
+  - Turn on the **Free managed WAF ruleset**, Bot Fight Mode and a rate-limiting rule.
+  - Turn on registrar lock and 2FA on both the registrar and Cloudflare accounts.
+  - Delete any DNS records you don't use, to avoid subdomain takeover.
+  - Add `ALLOWED_HOSTS=yourdomain.com` as a Pages variable so the edge filter accepts the new hostname.
+- **Output encoding, validation and sanitising** (`web/app.js`):
+  - Every piece of HTML is built with the `html` template tag, which HTML-escapes each interpolated value. `setHTML()` only accepts that output.
+  - The CSP enforces **Trusted Types** (`require-trusted-types-for 'script'`), so the browser itself blocks any other `innerHTML`, `eval` or script injection. The two console messages saying *"requires 'TrustedScript' assignment"* come from ONNX Runtime's bundled protobuf library probing for Node.js with `eval`. Blocking that probe is expected, and the model still runs.
+  - The model settings, report and model output are validated: fixed label set, numeric ranges, finite numbers. Probabilities are clamped to 0–1, and JSON responses are size-capped and must be same-site.
 - **Security headers** come from `web/_headers`:
-  - a strict Content-Security-Policy: only this site plus the pinned ONNX Runtime 1.20.1 path on jsDelivr; no inline scripts or styles; no framing
+  - a strict Content-Security-Policy: only this site plus the pinned ONNX Runtime 1.20.1 path on jsDelivr; no inline scripts or styles; no framing; Trusted Types
   - HSTS, nosniff, `Referrer-Policy: no-referrer`
   - `Permissions-Policy`: camera only, no microphone or location
   - `noindex`, so search engines don't list it
-  - **CORS:** no `Access-Control-Allow-Origin` header is sent, so other websites can't fetch the model or data.
+  - **CORS:** Cloudflare's default `Access-Control-Allow-Origin: *` is removed (`! Access-Control-Allow-Origin`), so other websites can't fetch the model or data.
 - **ONNX Runtime** loads from jsDelivr with a Subresource Integrity hash, so the browser refuses a changed copy.
 - **Debug features** are off in production. The `?demo=` fake camera and the voice-cue log only work on `localhost`.
 - **Uploads:** only JPEG, PNG, WebP and HEIC, up to 30 MB. Photos over 4096 px are scaled down. Nothing is uploaded anywhere; the photo stays in the browser.

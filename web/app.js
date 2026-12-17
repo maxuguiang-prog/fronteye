@@ -4,10 +4,10 @@
 const COND = {
   keratitis: { name: "Corneal infection (keratitis / ulcer)", level: "urgent",
     blurb: "White or grey spot or haze on the cornea, often with redness",
-    advice: "See an eye doctor <b>today, within 24 hours</b>. Untreated infection can scar the cornea in days. Stop wearing contact lenses and bring them with you. Don't use leftover or steroid eye drops unless a doctor tells you to." },
+    advice: "See an eye doctor **today, within 24 hours**. Untreated infection can scar the cornea in days. Stop wearing contact lenses and bring them with you. Don't use leftover or steroid eye drops unless a doctor tells you to." },
   corneal_scar: { name: "Corneal scar / opacity", level: "soon",
     blurb: "Permanent white mark on the cornea",
-    advice: "Book an eye exam within 1–2 weeks. If it is new, painful or getting bigger, it may be an active infection: go <b>today</b>." },
+    advice: "Book an eye exam within 1–2 weeks. If it is new, painful or getting bigger, it may be an active infection: go **today**." },
   cataract: { name: "Cataract", level: "soon",
     blurb: "Cloudy lens behind the pupil",
     advice: "Book a routine eye exam. Cataract is treatable with surgery. Go sooner if your vision changed quickly." },
@@ -19,7 +19,7 @@ const COND = {
     advice: "Usually harmless. Mention it at your next eye check. Lubricating drops and sunglasses help." },
   red_eye: { name: "Red eye (conjunctival injection)", level: "routine",
     blurb: "Redness of the white of the eye, e.g. conjunctivitis or irritation",
-    advice: "Often conjunctivitis. See a doctor <b>today</b> if there is pain, light sensitivity, blurred vision or you wear contact lenses." },
+    advice: "Often conjunctivitis. See a doctor **today** if there is pain, light sensitivity, blurred vision or you wear contact lenses." },
   subconj_hemorrhage: { name: "Subconjunctival haemorrhage", level: "routine",
     blurb: "Bright red patch of blood under the clear surface layer",
     advice: "Usually harmless and clears in 1–2 weeks. Get checked if it followed an injury, keeps coming back, or you take blood thinners." },
@@ -37,6 +37,56 @@ const LEVEL_RANK = { urgent: 3, soon: 2, routine: 1 };
 
 const $ = (id) => document.getElementById(id);
 let meta = null, session = null, stream = null, src = null;
+
+/* ---------------- output encoding ----------------
+   All HTML goes through the html`` template: every interpolated value is HTML-escaped unless it is itself
+   the result of html`` (SafeHTML). setHTML() only accepts SafeHTML and passes it through a Trusted Types
+   policy, so the CSP can forbid every other way of writing HTML into the page. */
+class SafeHTML { constructor(s) { this.s = s; } }
+const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" };
+const esc = (v) => String(v).replace(/[&<>"'`]/g, (c) => ESC[c]);
+const part = (v) => (v instanceof SafeHTML ? v.s : Array.isArray(v) ? v.map(part).join("") : esc(v));
+function html(strings, ...vals) {
+  let out = strings[0];
+  vals.forEach((v, i) => { out += part(v) + strings[i + 1]; });
+  return new SafeHTML(out);
+}
+/** Plain text with **bold** markers: escape first, then turn markers into <b>. */
+const rich = (text) => new SafeHTML(esc(text).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"));
+const TT = window.trustedTypes && trustedTypes.createPolicy
+  ? trustedTypes.createPolicy("fronteye", { createHTML: (s) => s }) : null;
+function setHTML(el, safe) {
+  if (!(safe instanceof SafeHTML)) throw new TypeError("setHTML only accepts html`` output");
+  el.innerHTML = TT ? TT.createHTML(safe.s) : safe.s;
+}
+
+/* ---------------- input validation ---------------- */
+const isNum = (v, lo = -Infinity, hi = Infinity) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+/** Same-site JSON only, size-capped, parsed strictly. */
+async function fetchJSON(path, maxBytes = 512 * 1024) {
+  const res = await fetch(path, { credentials: "same-origin", cache: "no-cache" });
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  if (!/^application\/json\b/.test(res.headers.get("content-type") || "")) throw new Error(`${path}: not JSON`);
+  const text = await res.text();
+  if (text.length > maxBytes) throw new Error(`${path}: too large`);
+  return JSON.parse(text);
+}
+function validateMeta(m) {
+  const ok = m && Array.isArray(m.labels) && m.labels.length === Object.keys(COND).length
+    && m.labels.every((l) => typeof l === "string" && Object.prototype.hasOwnProperty.call(COND, l))
+    && new Set(m.labels).size === m.labels.length
+    && Number.isInteger(m.size) && m.size >= 64 && m.size <= 1024
+    && Array.isArray(m.mean) && m.mean.length === 3 && m.mean.every((v) => isNum(v, 0, 1))
+    && Array.isArray(m.std) && m.std.length === 3 && m.std.every((v) => isNum(v, 1e-3, 1))
+    && m.thresholds && m.labels.every((l) => isNum(m.thresholds[l], 0.001, 0.999));
+  if (!ok) throw new Error("model settings failed validation");
+  return m;
+}
+/** Model output: exactly one finite probability per label, clamped to [0, 1]. */
+function validateProbs(p, n) {
+  if (!p || p.length !== n) throw new Error("unexpected model output");
+  return Array.from(p, (v) => { if (!Number.isFinite(v)) throw new Error("model output not a number"); return Math.min(1, Math.max(0, v)); });
+}
 const view = { zoom: 1, ox: 0, oy: 0 };
 /** Developer tools (fake camera via ?demo=, cue log) only exist when the site is served from this computer. */
 const DEV = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
@@ -44,7 +94,7 @@ const DEV = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 /* ---------------- model ---------------- */
 async function loadModel() {
   if (session) return;
-  if (!meta) meta = await (await fetch("model/model_meta.json")).json();
+  if (!meta) meta = validateMeta(await fetchJSON("model/model_meta.json"));
   ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
   ort.env.wasm.numThreads = 1;
   session = await ort.InferenceSession.create("model/model.onnx", { executionProviders: ["wasm"] });
@@ -364,7 +414,12 @@ function draw() {
   g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height);
   g.drawImage(src, r.x, r.y, r.side, r.side, 0, 0, c.width, c.height);
 }
-$("zoom").oninput = (e) => { view.zoom = +e.target.value; draw(); };
+$("zoom").oninput = (e) => {
+  const z = Number(e.target.value);
+  if (!isNum(z)) return;
+  view.zoom = Math.min(6, Math.max(0.5, z));   // same range as the slider; ignore anything else
+  draw();
+};
 (() => {
   const el = $("editCanvas");
   let drag = null;
@@ -424,7 +479,7 @@ function showGate(problems) {
     bright: "Photo is overexposed", noeye: "Can't find the eye" };
   $("gateTitle").textContent = problems.length === 1 ? TITLE[problems[0].k]
     : problems.map((p) => TITLE[p.k]).join(" · ");
-  $("gateList").innerHTML = problems.map((p) => `<li>${p.text}</li>`).join("");
+  setHTML($("gateList"), html`${problems.map((p) => html`<li>${p.text}</li>`)}`);
   $("gateCard").hidden = false;
   $("resultCard").hidden = true;
   $("gateCard").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -450,7 +505,7 @@ $("btnAnalyse").onclick = () => analyse();
 async function runModel(warns) {
   const btn = $("btnAnalyse");
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span>Analysing…';
+  setHTML(btn, html`<span class="spinner"></span>Analysing…`);
   try {
     await loadModel();
     const n = meta.size;
@@ -466,11 +521,10 @@ async function runModel(warns) {
     for (let i = 0; i < n * n; i++) for (let ch = 0; ch < 3; ch++)
       data[ch * n * n + i] = (px[i * 4 + ch] / 255 - meta.mean[ch]) / meta.std[ch];
     const out = await session.run({ image: new ort.Tensor("float32", data, [1, 3, n, n]) });
-    const probs = Array.from(out.probs.data);
-    render(probs, warns);
+    render(validateProbs(out.probs && out.probs.data, meta.labels.length), warns);
   } catch (e) {
-    console.error(e);
-    alert("Could not run the model: " + e.message);
+    if (DEV) console.error(e);
+    alert("Could not run the model. Check your internet connection and reload the page.");
   } finally {
     btn.disabled = false;
     btn.textContent = "Analyse";
@@ -481,7 +535,7 @@ function render(probs, warns) {
   const rows = meta.labels.map((l, i) => ({ l, p: probs[i], t: meta.thresholds[l], info: COND[l] }));
   rows.forEach((r) => (r.flag = r.p >= r.t));
   const flagged = rows.filter((r) => r.flag).sort((a, b) => LEVEL_RANK[b.info.level] - LEVEL_RANK[a.info.level] || b.p / b.t - a.p / a.t);
-  $("quality").innerHTML = warns.map((w) => `<div class="warn">⚠️ ${w}</div>`).join("");
+  setHTML($("quality"), html`${warns.map((w) => html`<div class="warn">⚠️ ${w}</div>`)}`);
 
   let cls, head, body;
   if (!flagged.length) {
@@ -497,45 +551,51 @@ function render(probs, warns) {
   if (warns.length) body += " Photo quality was low, so retake it and check again before relying on this.";
   if (live.lastSrc === "camera") Sound.say(head + ".", { force: true });
   $("triage").className = "triage " + cls;
-  $("triage").innerHTML = `<h3>${head}</h3><p>${body}</p>`;
+  setHTML($("triage"), html`<h3>${head}</h3><p>${body}</p>`);
 
   const order = [...rows].sort((a, b) => b.flag - a.flag || b.p / b.t - a.p / a.t);
   const pos = (v) => Math.min(100, 100 * Math.sqrt(v));     // sqrt scale keeps small thresholds visible
-  $("bars").innerHTML = order.map((r) =>
-    `<div class="bar ${r.flag ? "flag" : ""} ${r.info.level === "urgent" ? "urgent" : ""}">
+  setHTML($("bars"), html`${order.map((r) =>
+    html`<div class="bar ${r.flag ? "flag" : ""} ${r.info.level === "urgent" ? "urgent" : ""}">
       <div class="name">${r.info.name}${r.flag ? " ●" : ""}<br><small>${r.info.blurb}</small></div>
       <div class="val">${(100 * r.p).toFixed(0)}%</div>
       <div class="track"><div class="fill"></div><div class="thr" title="threshold"></div></div>
-    </div>`).join("");
+    </div>`)}`);
   // widths set from script, not inline style attributes, so the Content-Security-Policy can forbid inline styles
   $("bars").querySelectorAll(".bar").forEach((el, i) => {
     el.querySelector(".fill").style.width = pos(order[i].p) + "%";
     el.querySelector(".thr").style.left = pos(order[i].t) + "%";
   });
-  $("adviceBody").innerHTML = (flagged.length ? flagged : []).map((r) => `<p><b>${r.info.name}:</b> ${r.info.advice}</p>`).join("")
-    + `<p><b>Always go the same day if:</b> eye pain, light sensitivity, a white spot on the cornea, discharge, sudden blurred vision, an injury or chemical splash, or redness while wearing contact lenses.</p>`;
+  setHTML($("adviceBody"), html`${flagged.map((r) => html`<p><b>${r.info.name}:</b> ${rich(r.info.advice)}</p>`)}<p><b>Always go the same day if:</b> eye pain, light sensitivity, a white spot on the cornea, discharge, sudden blurred vision, an injury or chemical splash, or redness while wearing contact lenses.</p>`);
   $("resultCard").hidden = false;
   $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 /* ---------------- static content ---------------- */
-$("condList").innerHTML = Object.values(COND).map((c) => `<li><b>${c.name}</b>: ${c.blurb}</li>`).join("");
+setHTML($("condList"), html`${Object.values(COND).map((c) => html`<li><b>${c.name}</b>: ${c.blurb}</li>`)}`);
 
 (async () => {
   try {
-    meta = await (await fetch("model/model_meta.json")).json();
-    const rep = await (await fetch("model/report.json")).json();
-    const m = rep.stage2_test_phone_sim, s = rep.stage2_test_slitlamp;
-    const f = (v) => (v == null ? "–" : v.toFixed(2));
-    const rowsHtml = meta.labels.map((l) => `<tr><td>${COND[l].name}</td><td>${m[l].n_pos}</td><td>${f(s[l].auc)}</td><td>${f(m[l].auc)}</td><td>${f(m[l].sensitivity)}</td><td>${f(m[l].specificity)}</td></tr>`).join("");
-    let real = "";
+    meta = validateMeta(await fetchJSON("model/model_meta.json"));
+    const rep = await fetchJSON("model/report.json");
+    const m = rep && rep.stage2_test_phone_sim, s = rep && rep.stage2_test_slitlamp;
+    if (!m || !s || !m._any_abnormal) throw new Error("report missing sections");
+    const f = (v) => (isNum(v, 0, 1) ? v.toFixed(2) : "–");                 // numbers only, never raw text
+    const count = (v) => (Number.isInteger(v) && v >= 0 ? v : "–");
+    const rows = meta.labels.map((l) => {
+      const a = m[l] || {}, b = s[l] || {};
+      return html`<tr><td>${COND[l].name}</td><td>${count(a.n_pos)}</td><td>${f(b.auc)}</td><td>${f(a.auc)}</td><td>${f(a.sensitivity)}</td><td>${f(a.specificity)}</td></tr>`;
+    });
+    let real = html``;
     try {
-      const rc = await (await fetch("model/real_phone_check.json")).json();
-      real = `<p class="small"><b>Real smartphone photos (9 images from Li et al. 2025):</b> ${rc.filter((r) => r.ok).length}/${rc.length} matched the reference label, framed the way this app frames a photo. Corneal infection was caught in 1 of 3, and the healthy eye was wrongly flagged. These photos are tiny (about 150 px), and the model has never been trained on a real phone photo, so treat any result as a prompt to see an eye professional, not as a diagnosis.</p>`;
+      const rc = await fetchJSON("model/real_phone_check.json");
+      if (Array.isArray(rc) && rc.length && rc.length <= 1000) {
+        real = html`<p class="small"><b>Real smartphone photos (9 images from Li et al. 2025):</b> ${rc.filter((r) => r && r.ok === true).length}/${rc.length} matched the reference label, framed the way this app frames a photo. Corneal infection was caught in 1 of 3, and the healthy eye was wrongly flagged. These photos are tiny (about 150 px), and the model has never been trained on a real phone photo, so treat any result as a prompt to see an eye professional, not as a diagnosis.</p>`;
+      }
     } catch (_) {}
-    $("metrics").innerHTML = `<table><caption>Held-out test set (${rep.n.test} images, eyes not seen in training). Sens/Spec at the app's thresholds, on simulated phone photos.</caption>
-      <tr><th>Condition</th><th>n</th><th>AUC slit-lamp</th><th>AUC phone-sim</th><th>Sens</th><th>Spec</th></tr>${rowsHtml}
-      <tr><td><b>Any abnormality</b></td><td></td><td></td><td></td><td>${f(m._any_abnormal.sensitivity)}</td><td>${f(m._any_abnormal.specificity)}</td></tr></table>${real}`;
+    setHTML($("metrics"), html`<table><caption>Held-out test set (${count(rep.n && rep.n.test)} images, eyes not seen in training). Sens/Spec at the app's thresholds, on simulated phone photos.</caption>
+      <tr><th>Condition</th><th>n</th><th>AUC slit-lamp</th><th>AUC phone-sim</th><th>Sens</th><th>Spec</th></tr>${rows}
+      <tr><td><b>Any abnormality</b></td><td></td><td></td><td></td><td>${f(m._any_abnormal.sensitivity)}</td><td>${f(m._any_abnormal.specificity)}</td></tr></table>${real}`);
   } catch (e) {
     $("metrics").textContent = "Test results not available.";
   }
