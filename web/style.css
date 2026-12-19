@@ -94,3 +94,5 @@ button, .file { font: inherit; border-radius: 999px; padding: 11px 20px; border:
 footer { text-align: center; color: var(--muted); font-size: 13px; padding: 20px; }
 .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 6px; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.soundnote { background: var(--soon-bg); color: var(--soon); padding: 8px 12px; border-radius: 10px; margin: 8px 0; }
+.soundnote[hidden] { display: none; }

@@ -101,15 +101,35 @@ async function loadModel() {
 }
 
 /* ---------------- sound: speech + beeps ---------------- */
+/* Phones silence web audio in several ways, so this code:
+   - starts audio and speaks a first real phrase inside the tap itself (iPhone only allows speech after that)
+   - asks iPhone for the "playback" audio session, so beeps play even with the silent switch on
+   - wakes audio again after the camera, a call or a screen lock pauses it
+   - speaks one phrase at a time, with a short pause after cancel() (Safari drops a phrase spoken right after it)
+   - retries a phrase that never starts, then tells the user on screen, with beeps still running */
 const Sound = (() => {
-  let ac = null, on = true, last = "", lastAt = 0, beepTimer = null, beepGap = 0, beepHz = 660;
-  const canSpeak = "speechSynthesis" in window;
-  function unlock() {          // must run inside a tap (browser autoplay rules)
-    try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === "suspended") ac.resume(); } catch (e) {}
-    if (canSpeak) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); }
+  let ac = null, on = true, last = "", lastAt = -1e9, beepTimer = null, beepGap = 0, beepHz = 660;
+  let current = null, next = "", failed = false;      // current = the phrase being spoken (kept so it isn't garbage collected)
+  const synth = window.speechSynthesis || null;
+  const canSpeak = !!synth && "SpeechSynthesisUtterance" in window;
+  const note = (show) => { const el = $("soundNote"); if (el) el.hidden = !show; };
+
+  function wake() {
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== "playback") navigator.audioSession.type = "playback";
+    } catch (e) {}
+    try { if (ac && ac.state !== "running") ac.resume().catch(() => {}); } catch (e) {}
+  }
+  /** Must run inside a tap. `phrase` is spoken straight away, which is what unlocks speech on iPhone. */
+  function unlock(phrase = "") {
+    try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+    wake();
+    failed = false; note(false);
+    if (phrase) say(phrase, { force: true });
   }
   function tone(hz, dur = 0.06, vol = 0.14, type = "sine") {
     if (!on || !ac) return;
+    if (ac.state !== "running") { wake(); return; }
     const o = ac.createOscillator(), g = ac.createGain();
     o.type = type; o.frequency.value = hz;
     g.gain.setValueAtTime(vol, ac.currentTime);
@@ -117,31 +137,81 @@ const Sound = (() => {
     o.connect(g).connect(ac.destination);
     o.start(); o.stop(ac.currentTime + dur + 0.02);
   }
-  /** Speak a cue. Same cue isn't repeated within `repeat` ms; any cue waits `gap` ms after the last one. */
-  function say(text, { force = false, gap = 1600, repeat = 5000 } = {}) {
+  /** An English voice stored on the device if there is one; otherwise the browser's default. */
+  function voice() {
+    const en = synth.getVoices().filter((v) => /^en\b/i.test(v.lang) && v.localService);
+    return en.find((v) => v.default) || en.find((v) => /^en[-_]US/i.test(v.lang)) || en[0] || null;
+  }
+  function finish(item) {
+    if (current !== item) return;
+    clearTimeout(item.timer);
+    current = null;
+    if (next) { const t = next; next = ""; speak(t); }
+  }
+  function speak(text, attempt = 0) {
+    const item = current = { timer: 0, started: false, u: new SpeechSynthesisUtterance(text) };
+    const u = item.u, v = voice();
+    if (v) u.voice = v;
+    u.lang = v ? v.lang : "en-US"; u.rate = 1.08; u.volume = 1;
+    u.onstart = () => {
+      if (current !== item) return;
+      item.started = true; failed = false; note(false);
+      clearTimeout(item.timer);
+      item.timer = setTimeout(() => finish(item), 2500 + 120 * text.length);   // in case "end" never arrives
+    };
+    const ended = () => { if (current === item) { if (item.started) finish(item); else retry(); } };
+    const retry = () => {
+      if (current !== item) return;
+      clearTimeout(item.timer);
+      synth.cancel();
+      if (attempt < 1) { item.timer = setTimeout(() => { if (current === item) speak(text, attempt + 1); }, 250); return; }
+      failed = true; note(true);
+      finish(item);
+    };
+    u.onend = ended; u.onerror = ended;
+    item.timer = setTimeout(retry, 3000);
+    if (synth.paused) synth.resume();
+    synth.speak(u);
+  }
+  /** Speak a cue. By default it is skipped while another is being spoken, or if it was just said.
+   *  interrupt: cut off the current phrase. queue: say it right after the current phrase. force: ignore the repeat limits. */
+  function say(text, { force = false, interrupt = force, queue = false, gap = 1600, repeat = 5000 } = {}) {
     const now = performance.now();
-    if (!force && ((text === last && now - lastAt < repeat) || now - lastAt < gap)) return;
+    if (!force && !queue && text === last && now - lastAt < repeat) return;
+    if (!force && !queue && !interrupt && (current || now - lastAt < gap)) return;
     last = text; lastAt = now;
     if (DEV) (window.__cueLog = window.__cueLog || []).push(Math.round(now) + " " + text);
-    if (!on || !canSpeak) return;
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.rate = 1.08; u.lang = "en-US";
-    speechSynthesis.speak(u);
+    if (!on || !canSpeak) { if (on) note(true); return; }
+    if (current && queue) { next = text; return; }
+    next = "";
+    if (!current) { speak(text); return; }
+    clearTimeout(current.timer);
+    synth.cancel();
+    const item = current = { timer: 0 };
+    item.timer = setTimeout(() => { if (current === item) speak(text); }, 120);
   }
   function loop() {
     if (!beepGap) { beepTimer = null; return; }
-    if (!(canSpeak && speechSynthesis.speaking)) tone(beepHz);
+    if (!(current && current.started)) tone(beepHz);
     beepTimer = setTimeout(loop, beepGap);
   }
   /** Parking-sensor beeps: gap in ms (0 = silent), pitch in Hz. */
   function beep(gap, hz) { beepGap = gap; beepHz = hz; if (gap && !beepTimer) loop(); }
-  function stop() { beepGap = 0; clearTimeout(beepTimer); beepTimer = null; if (canSpeak) speechSynthesis.cancel(); last = ""; }
+  function stop() {
+    beepGap = 0; clearTimeout(beepTimer); beepTimer = null;
+    if (current) clearTimeout(current.timer);
+    current = null; next = ""; last = "";
+    if (canSpeak) synth.cancel();
+  }
   function shutter() {
     tone(1500, 0.035, 0.25, "square"); setTimeout(() => tone(1000, 0.07, 0.2, "square"), 45);
     if (navigator.vibrate) navigator.vibrate([50, 40, 50]);
   }
-  return { unlock, say, beep, stop, shutter, tone, get on() { return on; }, set on(v) { on = v; if (!v) stop(); } };
+  if (canSpeak) synth.getVoices();                     // starts loading the voice list
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+  document.addEventListener("pointerup", wake, { passive: true });
+  return { unlock, say, beep, stop, shutter, tone, wake, get failed() { return failed; },
+    get on() { return on; }, set on(v) { on = v; if (!v) { stop(); note(false); } } };
 })();
 
 /* ---------------- camera with live guidance + auto-capture ---------------- */
@@ -168,6 +238,7 @@ async function startCamera() {
   const v = $("video");
   v.srcObject = stream;
   await v.play();
+  Sound.wake();                                        // opening the camera can pause audio on iPhone
   const mirror = live.facing === "user";
   v.classList.toggle("mirror", mirror);
   $("overlay").classList.toggle("mirror", mirror);
@@ -184,11 +255,11 @@ async function startCamera() {
     try { await track.applyConstraints({ advanced: [{ zoom: Math.min(2, caps.zoom.max) }] }); } catch (e) {}
   }
   live.good = 0; live.best = null; live.bestFocus = 0;
-  Sound.say(live.self ? "Camera on. Hold the phone about 10 centimetres from your eye, and look at the camera." : "Camera on. Point at the eye.", { force: true });
+  Sound.say(live.self ? "Hold the phone about 10 centimetres from your eye." : "Point the camera at the eye.", { queue: true });
   tick();
   return true;
 }
-$("btnCamera").onclick = () => { Sound.unlock(); live.lastSrc = "camera"; startCamera(); loadModel().catch(console.error); };
+$("btnCamera").onclick = () => { Sound.unlock("Opening the camera."); live.lastSrc = "camera"; startCamera(); loadModel().catch(console.error); };
 
 async function setTorch(on) {
   const track = stream && stream.getVideoTracks()[0];
@@ -206,8 +277,8 @@ function stopCamera(hide = true) {
 }
 $("btnCloseCam").onclick = () => stopCamera();
 $("btnSound").onclick = () => {
-  Sound.unlock();
   Sound.on = !Sound.on;
+  if (Sound.on) Sound.unlock("Voice on.");
   $("btnSound").textContent = Sound.on ? "🔊 Voice on" : "🔇 Voice off";
   $("btnSound").setAttribute("aria-pressed", Sound.on);
 };
@@ -272,7 +343,7 @@ function tick() {
     // speak only once a cue has held for 2 readings, so jitter doesn't cause chatter
     live.stable = cue.k === live.prevCue ? live.stable + 1 : 0;
     live.prevCue = cue.k;
-    if (live.stable === 1 || (live.stable > 1 && cue.k !== "good")) Sound.say(cue.text);
+    if (live.stable === 1 || (live.stable > 1 && cue.k !== "good")) Sound.say(cue.text, { interrupt: cue.k === "good" });
     Sound.beep([0, 900, 520, 260, 110][cue.lvl], [0, 440, 560, 720, 940][cue.lvl]);
     if (cue.k === "good") {
       live.good++;
@@ -483,11 +554,11 @@ function showGate(problems) {
   $("gateCard").hidden = false;
   $("resultCard").hidden = true;
   $("gateCard").scrollIntoView({ behavior: "smooth", block: "start" });
-  Sound.say(problems[0].text, { force: true });
+  Sound.say(problems[0].text, { queue: true });
 }
 $("btnGateRetake").onclick = () => {
   $("gateCard").hidden = true;
-  if (live.lastSrc === "camera") { Sound.unlock(); startCamera(); $("capture").scrollIntoView({ behavior: "smooth" }); }
+  if (live.lastSrc === "camera") { Sound.unlock("Opening the camera."); startCamera(); $("capture").scrollIntoView({ behavior: "smooth" }); }
   else $("file").click();
 };
 $("btnGateAnyway").onclick = () => { $("gateCard").hidden = true; runModel(pendingWarns.concat(["Analysed despite a failed photo check. Treat this result with extra caution."])); };
@@ -549,7 +620,7 @@ function render(probs, warns) {
     body = "Flagged: " + flagged.map((r) => r.info.name).join(", ") + ".";
   }
   if (warns.length) body += " Photo quality was low, so retake it and check again before relying on this.";
-  if (live.lastSrc === "camera") Sound.say(head + ".", { force: true });
+  if (live.lastSrc === "camera") Sound.say(head + ".", { queue: true });
   $("triage").className = "triage " + cls;
   setHTML($("triage"), html`<h3>${head}</h3><p>${body}</p>`);
 
