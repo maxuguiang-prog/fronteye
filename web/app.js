@@ -254,7 +254,7 @@ async function startCamera() {
   if (caps.zoom && caps.zoom.max >= 1.5) {
     try { await track.applyConstraints({ advanced: [{ zoom: Math.min(2, caps.zoom.max) }] }); } catch (e) {}
   }
-  live.good = 0; live.best = null; live.bestFocus = 0;
+  live.good = 0; live.best = null; live.bestFocus = 0; live.guideSince = 0;
   Sound.say(live.self ? "Hold the phone about 10 centimetres from your eye." : "Point the camera at the eye.", { queue: true });
   tick();
   return true;
@@ -306,7 +306,7 @@ function grab(v, sq, into) {
 function cueFor(q) {
   if (q.mean < 45) return { k: "dark", lvl: 0, text: live.torchCap ? "Too dark. Turn on the flash." : "Too dark. Move to brighter light." };
   if (q.mean > 228) return { k: "bright", lvl: 1, text: "Too bright. Move back a little." };
-  if (!q.found && q.tooClose) return { k: "back", lvl: 1, text: "Too close. Move back a little." };
+  if (!q.found && q.tooClose) return { k: "back", lvl: 1, text: "Can't see the whole eye. Move back a little." };
   if (!q.found) return { k: "noeye", lvl: 0, text: "Can't see the eye. Point the camera at the eye." };
   const ratio = q.r / LIVE_R, dx = q.x - 0.5, dy = q.y - 0.5;
   const prog = Math.max(0, 1 - Math.abs(Math.log(ratio)) * 1.2) * Math.max(0, 1 - Math.hypot(dx, dy) * 3);
@@ -329,6 +329,17 @@ function cueFor(q) {
   return { k: "good", lvl: 4, prog: 1, text: "Perfect. Hold still." };
 }
 
+/** Directions that get nowhere usually mean it isn't following the eye. After 10 s, stop repeating them. */
+const STUCK_MS = 10000, STUCK_SHOW_MS = 5000;
+function unstick(cue, now) {
+  if (!/^(move-|far|closer|back)/.test(cue.k)) { live.guideSince = 0; return cue; }
+  live.guideSince = live.guideSince || now;
+  const t = now - live.guideSince;
+  if (t < STUCK_MS) return cue;
+  if (t > STUCK_MS + STUCK_SHOW_MS) live.guideSince = 0;
+  return { k: "stuck", lvl: 0, text: "Let's start again. Move back, then point the camera at the eye." };
+}
+
 function tick() {
   if (!stream) return;
   const v = $("video");
@@ -336,7 +347,7 @@ function tick() {
   if (v.readyState >= 2 && v.videoWidth) {
     const sq = viewSquare(v);
     const q = EyeTrack.analyse(v, sq.x, sq.y, sq.s);
-    const cue = cueFor(q);
+    const cue = unstick(cueFor(q), t0);
     drawOverlay(q, cue);
     $("camGuide").className = "guide l" + cue.lvl;
     $("cueText").textContent = cue.k === "good" ? `Hold still… ${Math.max(1, GOOD_TICKS - live.good)}` : cue.text;
@@ -408,7 +419,7 @@ function finishCapture(canvas, det) {
   stopCamera(false);
   setTimeout(() => { $("camWrap").hidden = true; }, 350);
   const img = new Image();
-  img.onload = () => { startEdit(img); analyse(); };
+  img.onload = () => { startEdit(img); live.eyeSeen = !!(det && det.eyeLike); analyse(); };
   img.src = canvas.toDataURL("image/jpeg", 0.95);
 }
 
@@ -446,6 +457,7 @@ function shrink(img) {
 function startEdit(img) {
   src = img;
   view.zoom = 1; view.ox = 0; view.oy = 0;
+  live.eyeSeen = false;          // set only when the live camera was sure it was following an eye
   const found = autoCentre();
   $("zoom").value = view.zoom;
   $("editHint").textContent = found
@@ -466,7 +478,7 @@ function autoCentre() {
   // refine on a tighter square around the first estimate
   const s2 = Math.min(side, d.r * side * 4), cx = sx + d.x * side, cy = sy + d.y * side;
   EyeTrack.load(src, cx - s2 / 2, cy - s2 / 2, s2);
-  const d2 = EyeTrack.detect();
+  const d2 = EyeTrack.detect(true);
   if (d2.found && Math.abs(d2.r * s2 / (d.r * side) - 1) < 0.4) d = { x: (cx - s2 / 2 + d2.x * s2 - sx) / side, y: (cy - s2 / 2 + d2.y * s2 - sy) / side, r: d2.r * s2 / side };
   const rPx = d.r * side;
   view.zoom = Math.min(6, Math.max(0.5, Math.min(src.width, src.height) / (rPx / TARGET_R)));
@@ -536,6 +548,7 @@ function checkPhoto() {
   if (q.mean < 40) problems.push({ k: "dark", text: "Photo is too dark. Turn on the flashlight and retake." });
   else if (q.mean > 230) problems.push({ k: "bright", text: "Photo is overexposed. Move the phone back a little and retake." });
   if (!q.found) problems.push({ k: "noeye", text: "Can't find the eye. Fill the circle with the coloured part of the eye and retake." });
+  else if (!q.eyeLike && !live.eyeSeen) problems.push({ k: "unsure", text: "This may not be a clear photo of an eye. Retake it with the coloured part and the white on both sides in view. Choose 'Analyse anyway' only if it really is an eye." });
   else if (corneaPx < CORNEA_PX_BLOCK) problems.push({ k: "far", text: "Photo is too far away: the eye is too small. Move the phone closer, to about 10 cm, and retake." });
   else if (corneaPx < CORNEA_PX_WARN) warns.push("The eye is quite small in this photo. Move a little closer next time.");
   if (q.found && q.focus < FOCUS_BLOCK) problems.push({ k: "blur", text: "Photo is too blurry. Hold the phone steady, tap to focus and retake." });
@@ -547,7 +560,7 @@ function checkPhoto() {
 let pendingWarns = [];
 function showGate(problems) {
   const TITLE = { blur: "Photo is too blurry", far: "Photo is too far away", dark: "Photo is too dark",
-    bright: "Photo is overexposed", noeye: "Can't find the eye" };
+    bright: "Photo is overexposed", noeye: "Can't find the eye", unsure: "Is this an eye?" };
   $("gateTitle").textContent = problems.length === 1 ? TITLE[problems[0].k]
     : problems.map((p) => TITLE[p.k]).join(" · ");
   setHTML($("gateList"), html`${problems.map((p) => html`<li>${p.text}</li>`)}`);

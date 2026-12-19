@@ -7,7 +7,7 @@ const EyeTrack = (() => {
   const cv = document.createElement("canvas");
   cv.width = cv.height = N;
   const ctx = cv.getContext("2d", { willReadFrequently: true });
-  const gray = new Float32Array(N * N), sat = new Float32Array(N * N), tmp = new Float32Array(N * N);
+  const gray = new Float32Array(N * N), sat = new Float32Array(N * N), skin = new Float32Array(N * N), tmp = new Float32Array(N * N);
   const acc = new Float32Array(N * N), box = new Float32Array(N * N);
 
   function blur(a) {               // 3x3 box blur, in place
@@ -35,13 +35,14 @@ const EyeTrack = (() => {
       const v = 0.299 * R + 0.587 * G + 0.114 * B;
       const mx = Math.max(R, G, B);
       gray[i] = v; s += v;
+      skin[i] = R > 60 && R - B > 0.18 * R && R - G > 0.06 * R && G >= B * 0.95 ? 1 : 0;   // skin-coloured
       sat[i] = mx > 0 ? (mx - Math.min(R, G, B)) / mx : 0;
     }
     return s / (N * N);
   }
 
   /** Cornea in the loaded buffer: {x, y, r} as fractions of the region side, conf 0..1. */
-  function detect() {
+  function detect(lenient = false) {
     const g = Float32Array.from(gray);
     // clip flash glare so the specular spot doesn't dominate the edges
     for (let i = 0; i < g.length; i++) if (g[i] > 235) g[i] = 235;
@@ -129,15 +130,61 @@ const EyeTrack = (() => {
     // hard requirements measured on real phone photos: cornea vs sclera contrast >= 0.18, sclera >= 100
     const scleraBeside = top.contrast >= 0.18 && top.outside >= 100;
     if (!scleraBeside) conf = Math.min(conf, 0.25);
+    // fingers, knuckles and the gaps between them also have dark/bright edges: reject anything not built like an eye
+    // (lenient: keep the position but report eyeLike = false, so the app can ask the user instead)
+    const eyeLike = conf > 0.3 && looksLikeEye(top);
+    if (conf > 0.3 && !eyeLike && !lenient) conf = 0.2;
     // too close: no sclera anywhere near the centre and the frame is mostly iris-coloured
     let tooClose = false;
     if (conf <= 0.3) {
       const centre = ringMean(N / 2, N / 2, 0, 0.45 * N, false);
       const edge = ringMean(N / 2, N / 2, 0.45 * N, 0.7 * N, true);
       tooClose = (centre < 125 && edge < 130 && edge > 25) || (top.contrast > 0.08 && top.outside < 100 && top.outside > 40);
+      // a frame full of skin is a hand or a cheek, not an eye held too close
+      if (tooClose && ringMean(N / 2, N / 2, 0, 0.7 * N, false, skin) > SKIN_FRAME) tooClose = false;
     }
-    return { found: conf > 0.3, conf, x: top.x / N, y: top.y / N, r: top.r / N, contrast: top.contrast,
+    return { found: conf > 0.3, eyeLike, conf, x: top.x / N, y: top.y / N, r: top.r / N, contrast: top.contrast,
              support: top.score, outside: top.outside, tooClose };
+  }
+
+  const SKIN_FRAME = 0.6;
+
+  /** Is this dark disc built like a cornea? Limits were set on real phone eye photos against fingers, skin and
+   *  round objects: it must be darker than its surroundings almost all the way round (a finger or a gap between
+   *  fingers is only darker on two sides), have brighter white on BOTH sides, not be skin-coloured or pale,
+   *  and contain detail (pupil, iris, flash reflection) rather than one flat colour. */
+  function looksLikeEye(c) {
+    const at = (a, q) => {
+      const x = Math.round(c.x + q * c.r * Math.cos(a)), y = Math.round(c.y + q * c.r * Math.sin(a));
+      return x < 0 || y < 0 || x >= N || y >= N ? NaN : gray[y * N + x];
+    };
+    let seen = 0, ok = 0;
+    for (let k = 0; k < 24; k++) {
+      const a = k * Math.PI / 12, step = (at(a, 1.2) + at(a, 1.3) - at(a, 0.7) - at(a, 0.8)) / 2;
+      if (Number.isNaN(step)) continue;
+      seen++; if (step > 10) ok++;
+    }
+    if (seen < 8 || ok / seen < 0.78) return false;
+    const inside = ringMean(c.x, c.y, 0.3 * c.r, 0.85 * c.r, false);
+    if (inside > 110 || ringMean(c.x, c.y, 0, 0.85 * c.r, false, skin) > 0.85) return false;
+    for (const dir of [-1, 1]) {
+      let s = 0, n = 0;
+      const R = Math.ceil(1.5 * c.r);
+      for (let dy = -R; dy <= R; dy++) for (let dx = 1; dx <= R; dx++) {
+        const d = Math.hypot(dx, dy), x = c.x + dir * dx, y = c.y + dy;
+        if (d < 1.12 * c.r || d > 1.5 * c.r || Math.abs(dy) > dx * 0.6 || x < 0 || y < 0 || x >= N || y >= N) continue;
+        s += gray[y * N + x]; n++;
+      }
+      if (!n || s / n - inside < 20) return false;
+    }
+    let s = 0, s2 = 0, n = 0;
+    const R = Math.ceil(0.85 * c.r);
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const x = c.x + dx, y = c.y + dy;
+      if (Math.hypot(dx, dy) > 0.85 * c.r || x < 0 || y < 0 || x >= N || y >= N) continue;
+      const v = gray[y * N + x]; s += v; s2 += v * v; n++;
+    }
+    return Math.sqrt(Math.max(0, s2 / n - (s / n) ** 2)) >= 12;
   }
 
   function ringMean(cx, cy, r0, r1, sidesOnly, buf = gray) {
@@ -189,10 +236,14 @@ const EyeTrack = (() => {
   /** Detect in a region; if nothing is found, look again in sub-squares for a small (far-away) eye.
    *  tiles: "centre" (live camera: user aims roughly) or "grid" (uploads: eye can be anywhere). */
   function detectMulti(src, sx, sy, side, tiles = "centre") {
+    // An uploaded photo may be an unusual or badly infected eye, so a doubtful match is kept (eyeLike = false)
+    // and used only if nothing better turns up. The live camera must be sure before it gives directions.
+    const lenient = tiles === "grid";
     const mean = load(src, sx, sy, side);
-    let d = detect();
-    let gl = d.found ? glare(d.x, d.y, d.r) : glare();
-    if (d.found) return { d, mean, gl };
+    const d = detect(lenient);
+    const gl = d.found ? glare(d.x, d.y, d.r) : glare();
+    if (d.found && d.eyeLike) return { d, mean, gl };
+    let doubtful = d.found ? { d, mean, gl } : null;
     const subs = tiles === "grid"
       ? [[0.5, 0.5], [0.3, 0.3], [0.7, 0.3], [0.3, 0.7], [0.7, 0.7], [0.5, 0.3], [0.5, 0.7], [0.3, 0.5], [0.7, 0.5]]
       : [[0.5, 0.5]];
@@ -200,14 +251,16 @@ const EyeTrack = (() => {
       for (const [cx, cy] of subs) {
         const s = side * k, x0 = sx + cx * side - s / 2, y0 = sy + cy * side - s / 2;
         load(src, x0, y0, s);
-        const e = detect();
+        const e = detect(lenient);
         if (e.found) {
           const g2 = glare(e.x, e.y, e.r);
-          return { d: { ...e, x: (x0 - sx + e.x * s) / side, y: (y0 - sy + e.y * s) / side, r: e.r * s / side, small: true }, mean, gl: g2 };
+          const hit = { d: { ...e, x: (x0 - sx + e.x * s) / side, y: (y0 - sy + e.y * s) / side, r: e.r * s / side, small: true }, mean, gl: g2 };
+          if (e.eyeLike) return hit;
+          doubtful = doubtful || hit;
         }
       }
     }
-    return { d, mean, gl };
+    return doubtful || { d, mean, gl };
   }
 
   /** Full quality report for a square region of src. */
