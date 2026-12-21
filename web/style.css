@@ -45,7 +45,9 @@ button, .file { font: inherit; border-radius: 999px; padding: 11px 20px; border:
 .guide.l3 { border-color: rgba(160, 230, 120, .95); }
 .guide.l4 { border-color: #3ddc84; border-style: solid; border-width: 4px; }
 .cue { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); max-width: 92%; text-align: center;
-  background: rgba(0, 0, 0, .62); color: #fff; font-weight: 700; font-size: 17px; padding: 7px 14px; border-radius: 999px; }
+  background: rgba(0, 0, 0, .62); color: #fff; font-weight: 800; font-size: 26px; line-height: 1.15; padding: 8px 18px; border-radius: 18px; }
+.cue small { display: block; font-size: 13px; font-weight: 600; opacity: .85; }
+.cue small:empty { display: none; }
 .meter { position: absolute; left: 14%; right: 14%; bottom: 86px; height: 6px; border-radius: 6px; background: rgba(255, 255, 255, .25); overflow: hidden; }
 .meter div { height: 100%; width: 0; background: #3ddc84; transition: width .1s; }
 .camtools { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 420px; margin: 8px auto 0; }

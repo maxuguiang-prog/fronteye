@@ -163,7 +163,13 @@ const Sound = (() => {
       clearTimeout(item.timer);
       item.timer = setTimeout(() => finish(item), 2500 + 120 * text.length);   // in case "end" never arrives
     };
-    const ended = () => { if (current === item) { if (item.started) finish(item); else retry(); } };
+    const ended = (e) => {
+      if (current !== item) return;
+      const why = e && e.error;
+      if (item.started || why === "interrupted" || why === "canceled") return finish(item);   // done, or cut off on purpose
+      if (why === "not-allowed") { failed = true; note(true); return finish(item); }            // blocked: retrying won't help
+      retry();
+    };
     const retry = () => {
       if (current !== item) return;
       clearTimeout(item.timer);
@@ -223,17 +229,16 @@ const Sound = (() => {
 const TARGET_R = 0.37;            // model framing: cornea radius / crop side (crop = 2.7 x radius)
 const LIVE_R = 0.15;              // camera guide: cornea radius / view side at ~10 cm (2x zoom where available);
                                   // phones can't focus close enough to fill the frame, so we crop digitally instead
-const GOOD_MS = 700;              // 0.7 s of steady, well-placed, sharp frames before auto-capture
 const WORK = 640;                 // camera frames are analysed at this size (enough for a 10 cm eye; much faster)
 const HOLD_MS = 600;              // keep following the eye this long when a shake loses it for a moment
 const STEADY_MS = 500;            // how long the picture must be calm before directions resume
 const SHAKE = 14;                 // picture change (0-255) above which the phone is moving too fast to judge
 const FOCUS_MIN_LIVE = 16, FOCUS_BLOCK = 12, FOCUS_WARN = 25;
 const live = { facing: "environment", self: true, goodMs: 0, best: null, bestFocus: 0, timer: 0, prevCue: "", stable: 0, torch: false, torchCap: false, lastSrc: "camera",
-  sess: 0, busy: false, busySince: 0, lastAt: 0, lastFrameAt: 0, seen: null, seenAt: 0, guideSince: 0, restarts: 0, watchdog: 0 };
+  sess: 0, bitmapErrors: 0, busy: false, busySince: 0, lastAt: 0, lastFrameAt: 0, seen: null, seenAt: 0, guideSince: 0, restarts: 0, watchdog: 0 };
 const workCanvas = document.createElement("canvas");
 workCanvas.width = workCanvas.height = WORK;
-const EYE_WORKER = "eyetrack.js?v=5";
+const EYE_WORKER = "eyetrack.js?v=6";
 let tracker = null;              // background worker; false = not available, analyse on the page instead
 function getTracker() {
   if (tracker !== null) return tracker;
@@ -261,6 +266,7 @@ async function startCamera() {
   const v = $("video");
   v.srcObject = stream;
   try { await v.play(); } catch (e) { /* the watchdog retries; a tap on the view also resumes it */ }
+  if (!stream || v.srcObject !== stream) return false;     // closed or restarted while it was opening
   Sound.wake();                                        // opening the camera can pause audio on iPhone
   const mirror = live.facing === "user";
   v.classList.toggle("mirror", mirror);
@@ -272,13 +278,13 @@ async function startCamera() {
   const caps = track.getCapabilities ? track.getCapabilities() : {};
   live.torchCap = !!caps.torch;
   $("btnTorch").hidden = !live.torchCap;
-  if (live.torchCap) setTorch(true);
+  live.torch = false; live.torchManual = false; live.noEyeSince = 0;          // the flash comes on only when needed (see torchFor)
   // 2x optical/digital zoom lets the phone stay at a distance where it can still focus
   if (caps.zoom && caps.zoom.max >= 1.5) {
     try { await track.applyConstraints({ advanced: [{ zoom: Math.min(2, caps.zoom.max) }] }); } catch (e) {}
   }
+  if (!stream) return false;
   resetTracking();
-  Sound.say(live.self ? "Hold the phone about 10 centimetres from your eye." : "Point the camera at the eye.", { queue: true });
   live.sess++;
   nextFrame();
   clearInterval(live.watchdog);
@@ -286,8 +292,8 @@ async function startCamera() {
   return true;
 }
 function resetTracking() {
-  if (live.best && live.best.bmp) live.best.bmp.close();
-  Object.assign(live, { goodMs: 0, best: null, bestFocus: 0, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
+  dropBest();
+  Object.assign(live, { recent: [], rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, goodMs: 0, best: null, bestFocus: 0, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
     lastAt: performance.now(), lastFrameAt: performance.now() });
   const t = getTracker();
   if (t) t.postMessage({ reset: true }); else EyeTrack.resetMotion();
@@ -304,10 +310,10 @@ function watchdog() {
   if (v.currentTime !== live.videoTime) { live.videoTime = v.currentTime; live.lastFrameAt = now; }
   const quiet = now - live.lastFrameAt;
   live.paused = quiet > 1500;
-  if (live.paused) $("cueText").textContent = "Camera paused. Tap the picture to resume.";
+  if (live.paused) setCue({ k: "paused", text: "Camera paused. Tap to resume" });
   if (quiet > 4000 && live.restarts < 2) { live.restarts++; startCamera(); }
 }
-$("btnCamera").onclick = () => { Sound.unlock("Opening the camera."); live.lastSrc = "camera"; live.restarts = 0; startCamera(); prefetchModel(); };
+$("btnCamera").onclick = () => { setCue({ k: "start", text: "Opening the camera" }); Sound.unlock("Opening the camera"); live.lastSrc = "camera"; live.restarts = 0; startCamera(); prefetchModel(); };
 $("cameraBox").addEventListener("click", (e) => { if (e.target.closest("button")) return; const v = $("video"); if (stream && v.paused) v.play().catch(() => {}); });
 /** Download the model while the camera runs, but build it only after the photo: building it blocks the page for a second or two. */
 function prefetchModel() {
@@ -320,10 +326,10 @@ function prefetchModel() {
 async function setTorch(on) {
   const track = stream && stream.getVideoTracks()[0];
   if (!track) return;
-  try { await track.applyConstraints({ advanced: [{ torch: on }] }); live.torch = on; } catch (e) { live.torch = false; }
+  try { await track.applyConstraints({ advanced: [{ torch: on }] }); if (on && !live.torch) live.torchOnAt = performance.now(); live.torch = on; } catch (e) { live.torch = false; }
   $("btnTorch").textContent = live.torch ? "🔦 Flash on" : "🔦 Flash off";
 }
-$("btnTorch").onclick = () => setTorch(!live.torch);
+$("btnTorch").onclick = () => { live.torchManual = true; setTorch(!live.torch); };
 function stopCamera(hide = true) {
   clearTimeout(live.timer); clearInterval(live.watchdog);
   live.sess++; live.busy = false;
@@ -361,40 +367,55 @@ function grab(v, sq, into) {
 
 /** Turn a quality reading into one instruction. Directions account for camera side and who holds the phone. */
 function cueFor(q) {
-  if (q.mean < 45) return { k: "dark", lvl: 0, text: live.torchCap ? "Too dark. Turn on the flash." : "Too dark. Move to brighter light." };
-  if (q.mean > 228) return { k: "bright", lvl: 1, text: "Too bright. Move back a little." };
-  if (!q.found && q.tooClose) return { k: "back", lvl: 1, text: "Can't see the whole eye. Move back a little." };
-  if (!q.found) return { k: "noeye", lvl: 0, text: "Can't see the eye. Point the camera at the eye." };
+  // One short word per instruction. The screen shows exactly what the voice says. Directions are for moving the phone.
+  if (q.mean < 45) return { k: "dark", lvl: 0, text: "Too dark" };
+  if (q.mean > 228) return { k: "bright", lvl: 1, text: "Too bright" };
+  if (!q.found && q.tooClose) return { k: "back", lvl: 1, text: "Farther" };
+  if (!q.found) return { k: "noeye", lvl: 0, text: "Find the eye" };
   const ratio = q.r / LIVE_R, dx = q.x - 0.5, dy = q.y - 0.5;
   const prog = Math.max(0, 1 - Math.abs(Math.log(ratio)) * 1.2) * Math.max(0, 1 - Math.hypot(dx, dy) * 3);
-  if (ratio < 0.42) return { k: "far", lvl: 1, prog, text: "Too far. Move much closer." };
-  if (ratio < 0.72) return { k: "closer", lvl: 2, prog, text: "Move closer." };
-  if (ratio > 1.9) return { k: "back", lvl: 2, prog, text: "Too close. Move back a little." };
-  if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) {
-    let dir;
+  // a little slack once centred, so a tiny wobble doesn't flip between "Left" and "Right"
+  const wasCentred = !/^move-/.test(live.prevCue || "move-");
+  // the photo is re-centred on the cornea afterwards, so a generous zone is fine and stops people overshooting
+  const lim = wasCentred ? 0.18 : 0.15, off = Math.max(Math.abs(dx), Math.abs(dy));
+  const side = () => {
     if (Math.abs(dx) >= Math.abs(dy)) {
-      // helper with rear camera sees the screen: move toward where the eye appears.
-      // self with rear camera (screen faces away) or front camera (mirror view): left/right swap.
-      const towardImageRight = dx > 0;
-      dir = live.facing === "environment" && !live.self ? (towardImageRight ? "right" : "left") : (towardImageRight ? "left" : "right");
-    } else dir = dy > 0 ? "down" : "up";
-    const small = Math.max(Math.abs(dx), Math.abs(dy)) < 0.2;
-    return { k: "move-" + dir, lvl: small ? 3 : 2, prog, text: (small ? "A little " : "Move ") + dir + "." };
-  }
-  if (q.focus < FOCUS_MIN_LIVE) return { k: "focus", lvl: 3, prog, text: "Hold still. Focusing." };
-  if (q.glare > 0.14) return { k: "glare", lvl: 3, prog, text: "Tilt the phone slightly to move the glare." };
-  return { k: "good", lvl: 4, prog: 1, text: "Perfect. Hold still." };
+      // Rear camera, helper looking at the screen: move the phone toward where the eye appears.
+      // Rear camera turned round to photograph yourself, or the front camera: your left/right is the phone's right/left.
+      const imageRight = dx > 0;
+      const dir = live.facing === "environment" && !live.self ? (imageRight ? "right" : "left") : (imageRight ? "left" : "right");
+      return { k: "move-" + dir, lvl: off < 0.2 ? 3 : 2, prog, text: dir === "left" ? "Left" : "Right" };
+    }
+    return { k: dy > 0 ? "move-down" : "move-up", lvl: off < 0.2 ? 3 : 2, prog, text: dy > 0 ? "Down" : "Up" };
+  };
+  if (off > 0.25) return side();                          // far off centre: centre first, or the eye leaves the picture
+  if (ratio < 0.72) return { k: "closer", lvl: ratio < 0.42 ? 1 : 2, prog, text: "Closer" };
+  if (ratio > 1.9) return { k: "back", lvl: 2, prog, text: "Farther" };
+  if (off > lim) return side();
+  if (q.focus < FOCUS_MIN_LIVE) return { k: "focus", lvl: 3, prog, text: "Hold still", good: q.focus >= FOCUS_BLOCK };
+  if (q.glare > 0.14) return { k: "glare", lvl: 3, prog, text: "Tilt the phone" };
+  return { k: "good", lvl: 4, prog: 1, text: "Hold still" };
 }
 
 /** Directions that get nowhere usually mean it isn't following the eye. After 10 s, stop repeating them. */
 const STUCK_MS = 10000, STUCK_SHOW_MS = 5000;
 function unstick(cue, now) {
+  // focusing that never quite gets there (dim light, too close to focus): after 2.5 s take the sharpest frame;
+  // the photo check afterwards still says if it is too blurry
+  // glare that tilting doesn't clear: after 2 s take the photo anyway (the photo check warns about glare)
+  if (cue.k === "glare") { live.glareSince = live.glareSince || now; if (now - live.glareSince > 2000) return { k: "good", lvl: 4, prog: 1, text: "Hold still" }; }
+  else live.glareSince = 0;
+  if (cue.k === "focus") { live.focusSince = live.focusSince || now; if (cue.good && now - live.focusSince > 2500) return { k: "good", lvl: 4, prog: 1, text: "Hold still" }; }
+  else live.focusSince = 0;
+  // no eye for 4 s: moving back is what usually brings it into view
+  if (cue.k === "noeye") { live.noEyeSince2 = live.noEyeSince2 || now; if (now - live.noEyeSince2 > 4000) return { k: "stuck", lvl: 0, text: "Farther, then find the eye" }; }
+  else live.noEyeSince2 = 0;
   if (!/^(move-|far|closer|back)/.test(cue.k)) { live.guideSince = 0; return cue; }
   live.guideSince = live.guideSince || now;
   const t = now - live.guideSince;
   if (t < STUCK_MS) return cue;
   if (t > STUCK_MS + STUCK_SHOW_MS) live.guideSince = 0;
-  return { k: "stuck", lvl: 0, text: "Let's start again. Move back, then point the camera at the eye." };
+  return { k: "stuck", lvl: 0, text: "Farther, then find the eye" };
 }
 
 function nextFrame() {
@@ -414,7 +435,10 @@ async function onFrame() {
       const bmp = await createImageBitmap(v, sq.x, sq.y, sq.s, sq.s, { resizeWidth: WORK, resizeHeight: WORK, resizeQuality: "medium" });
       if (sess !== live.sess || !tracker) { bmp.close(); live.busy = false; }
       else tracker.postMessage({ id: sess, bmp }, [bmp]);
-    } catch (e) { live.busy = false; tracker = false; }
+    } catch (e) {                                  // e.g. a frame that isn't ready yet: just try the next one
+      live.busy = false;
+      if (e && e.name !== "InvalidStateError" && ++live.bitmapErrors > 5) tracker = false;
+    }
   } else if (now - live.lastAt > 70) {            // on the page: leave time between readings for the camera view
     const g = workCanvas.getContext("2d");
     g.drawImage(v, sq.x, sq.y, sq.s, sq.s, 0, 0, WORK, WORK);
@@ -424,7 +448,7 @@ async function onFrame() {
   }
   nextFrame();
 }
-/** A reading came back: steady it, turn it into a cue, speak, and capture once it has been good for GOOD_MS. */
+/** A reading came back: steady it, turn it into a one-word cue, show and speak it, and capture as soon as it is good. */
 function onReading(raw, sess) {
   live.busy = false;
   if (!stream || sess !== live.sess || !raw) return;
@@ -439,6 +463,9 @@ function onReading(raw, sess) {
     if (p && now - live.seenAt < 300 && Math.hypot(q.x - p.x, q.y - p.y) < 0.12) {
       q = { ...q, x: 0.5 * p.x + 0.5 * q.x, y: 0.5 * p.y + 0.5 * q.y, r: 0.5 * p.r + 0.5 * q.r };
     }
+    // size: median of the last 5 readings, so one misreading (pupil instead of iris) doesn't flip Closer/Farther
+    live.rHist = (live.seen && now - live.seenAt < 400 ? live.rHist || [] : []).concat(q.r).slice(-5);
+    q = { ...q, r: [...live.rHist].sort((a, b) => a - b)[live.rHist.length >> 1] };
     live.seen = q; live.seenAt = now;
   }
   const lost = !q.found && live.seen && now - live.seenAt < HOLD_MS;
@@ -447,49 +474,88 @@ function onReading(raw, sess) {
   // stay on "Hold steady" until the picture has been calm for STEADY_MS, so the message doesn't flicker
   if (lost || (shaking && (q.found ? q.focus < FOCUS_MIN_LIVE : live.seen))) live.steadyUntil = now + STEADY_MS;
   if (now < (live.steadyUntil || 0) && !(q.found && !shaking && q.focus >= FOCUS_MIN_LIVE && live.stableFound >= 4))
-    cue = { k: "steady", lvl: 2, prog: 0.3, text: "Hold steady." };
+    cue = { k: "steady", lvl: 2, prog: 0.3, text: "Hold still" };
   else cue = unstick(cueFor(q), now);
   drawOverlay(lost ? { ...live.seen, faded: true } : q, cue);
   $("camGuide").className = "guide l" + cue.lvl;
   if (live.paused) return;                               // the picture is frozen: readings of it mean nothing
-  $("cueText").textContent = cue.k === "good" ? "Perfect. Hold still…" : cue.text;
-  // speak a new cue as soon as it has held for two readings, cutting off the old one
+  // A cue is used once it holds for two readings in a row (about a tenth of a second). The word on screen and the
+  // spoken word change at the same moment, so they always match.
   live.stable = cue.k === live.prevCue ? live.stable + 1 : 0;
   live.prevCue = cue.k;
-  if (live.stable >= 1) Sound.say(cue.text, { interrupt: true, minGap: 700, repeat: 4000 });
-  Sound.beep([0, 900, 520, 260, 110][cue.lvl], [0, 440, 560, 720, 940][cue.lvl]);
-  if (cue.k === "good") {
-    live.goodMs += dt;
-    if (q.focus > live.bestFocus) { live.bestFocus = q.focus; keepBest(q); }
-    if (live.goodMs >= GOOD_MS && live.best) return captureBest();
-  } else if (cue.k !== "steady") {
-    live.goodMs = Math.max(0, live.goodMs - 2 * dt);      // a brief wobble doesn't reset progress completely
-    if (!live.goodMs) { if (live.best && live.best.bmp) live.best.bmp.close(); live.best = null; live.bestFocus = 0; }
+  live.recent = (live.recent || []).concat(cue).slice(-6);
+  // only frames taken with the flash fully on (where the phone has one) can become the photo
+  const flashReady = !live.torchCap || live.torchManual || (live.torch && now - live.torchOnAt >= 350);
+  if ((cue.k === "good" || cue.k === "focus" || cue.k === "glare") && flashReady) { if (q.focus > live.bestFocus) { live.bestFocus = q.focus; keepBest(q); } }
+  else { dropBest(); live.bestFocus = 0; }
+  if (live.stable < 1) {
+    // two cues keep swapping: after half a second, go with whichever has been more common
+    if (now - (live.committedAt || 0) < 500 || live.recent.length < 4) return;
+    const n = {}; for (const c of live.recent) n[c.k] = (n[c.k] || 0) + 1;
+    cue = live.recent.reduce((a, c) => (n[c.k] > n[a.k] ? c : a));
+    if (cue.k === "good") return;                                  // only capture on a clear, steady reading
   }
-  $("meterFill").style.width = Math.round(100 * (cue.k === "good" ? 0.6 + 0.4 * Math.min(1, live.goodMs / GOOD_MS) : 0.6 * (cue.prog || 0))) + "%";
+  live.committedAt = now;
+  if (cue.k === "good") {
+    // the photo is taken with the flash on: switch it on if it isn't, and allow ~0.35 s for the camera to adjust
+    if (live.torchCap && !live.torch && !live.torchManual) setTorch(true);
+    if (flashReady && live.best) return captureBest();
+  }
+  setCue(cue);
+  Sound.say(cue.text, { interrupt: true, repeat: 2500 });          // same word again every 2.5 s while it still applies
+  Sound.beep([0, 900, 520, 260, 110][cue.lvl], [0, 440, 560, 720, 940][cue.lvl]);
+  torchFor(cue, q, now);
+  $("meterFill").style.width = Math.round(100 * 0.9 * (cue.prog || 0)) + "%";
+}
+/** Big word on screen; directions get a small reminder that they are for moving the phone. */
+function setCue(cue) {
+  if ($("cueText").textContent === cue.text) return;
+  $("cueText").textContent = cue.text;
+  $("cueSub").textContent = /^(move-|closer|back|stuck)/.test(cue.k) ? "Move the phone" : "";
+}
+/** Flash only for the last part of lining up (or when it's too dark to see), off again the moment the photo is taken. */
+function torchFor(cue, q, now) {
+  if (!live.torchCap || live.torch || live.torchManual) return;     // never override the Flash button
+  if (cue.k !== "noeye") live.noEyeSince = 0; else live.noEyeSince = live.noEyeSince || now;
+  const near = q.found && q.r / LIVE_R > 0.55;
+  if (cue.k === "dark" || near || (live.noEyeSince && now - live.noEyeSince > 2500)) setTorch(true);
 }
 /** Keep the sharpest good frame at full quality, copied without blocking the page. */
 function keepBest(q) {
-  const v = $("video"), sq = viewSquare(v), out = Math.min(sq.s, 1440), sess = live.sess;
-  const entry = { q, bmp: null, ready: null };
+  // Keep a full-quality copy of the sharpest well-placed frame. Copies are made without blocking the page, at most
+  // every 150 ms; an older copy is released only once it is no longer the one that will be used.
+  const now = performance.now();
+  if (live.best && now - live.best.at < 150) return;
+  const v = $("video");
+  if (!v.videoWidth) return;
+  const sq = viewSquare(v), out = Math.min(sq.s, 1440), sess = live.sess;
+  const entry = { q, at: now, bmp: null, canvas: null };
   entry.ready = createImageBitmap(v, sq.x, sq.y, sq.s, sq.s, { resizeWidth: out, resizeHeight: out, resizeQuality: "high" })
-    .then((b) => { if (live.best === entry && sess === live.sess) entry.bmp = b; else b.close(); })
-    .catch(() => { entry.canvas = grab(v, sq); });
-  if (live.best && live.best.bmp) live.best.bmp.close();
+    .then((b) => { if (sess === live.sess || entry.using) entry.bmp = b; else b.close(); })
+    .catch(() => { try { entry.canvas = grab(v, sq); } catch (e) {} });
+  dropBest();
   live.best = entry;
+}
+function dropBest() {
+  const old = live.best;
+  live.best = null;
+  if (old && !old.using) old.ready.then(() => { if (old.bmp) { old.bmp.close(); old.bmp = null; } });
 }
 async function captureBest() {
   const best = live.best, sess = live.sess;
+  if (!best) return;
+  best.using = true;
   live.sess++;                                           // stop handling readings while the copy finishes
   await best.ready;
   if (sess + 1 !== live.sess || !stream) return;
   let copy = best.canvas;
-  if (!copy) {
+  if (!copy && best.bmp) {
     copy = document.createElement("canvas");
     copy.width = copy.height = best.bmp.width;
     copy.getContext("2d").drawImage(best.bmp, 0, 0);
     best.bmp.close();
   }
+  if (!copy) { const v = $("video"); copy = grab(v, viewSquare(v)); }   // the copy failed: take the current frame
   live.best = null;
   finishCapture(copy, best.q);
 }
@@ -531,7 +597,8 @@ async function demoStream(url) {
 function finishCapture(canvas, det) {
   Sound.beep(0);
   Sound.shutter();
-  Sound.say("Photo taken. Checking it now.", { force: true });
+  setCue({ k: "taken", text: "Photo taken" });
+  Sound.say("Photo taken", { force: true });
   $("cameraBox").classList.add("flash-anim");
   setTimeout(() => $("cameraBox").classList.remove("flash-anim"), 400);
   stopCamera(false);
@@ -643,9 +710,18 @@ $("btnRetake").onclick = () => { $("editBox").hidden = true; $("resultCard").hid
 
 /* ---------------- photo gate: refuse photos the model can't judge ---------------- */
 const CORNEA_PX_BLOCK = 100, CORNEA_PX_WARN = 160;  // cornea diameter in original-photo pixels
+/** Analyse the crop as the live camera sees an eye (cornea about LIVE_R of the picture), and report in crop units.
+ *  The eye check was trained at that scale; a crop where the cornea fills the frame looks "too close" to it. */
+function analyseCrop(r) {
+  const k = TARGET_R / LIVE_R, side = r.side * k;
+  const q = EyeTrack.analyse(src, r.x + r.side / 2 - side / 2, r.y + r.side / 2 - side / 2, side, "grid");
+  if (q.found) Object.assign(q, { x: 0.5 + (q.x - 0.5) * k, y: 0.5 + (q.y - 0.5) * k, r: q.r * k });
+  q.mean = EyeTrack.load(src, r.x, r.y, r.side);          // brightness of the crop itself, not the wider square
+  return q;
+}
 function checkPhoto() {
   let r = cropRect();
-  let q = EyeTrack.analyse(src, r.x, r.y, r.side, "grid");
+  let q = analyseCrop(r);
   const problems = [], warns = [];
   if (q.found) {
     // if the crop is clearly off, re-frame on the detected cornea so the model sees what it was trained on
@@ -658,7 +734,7 @@ function checkPhoto() {
       $("zoom").value = view.zoom;
       draw();
       r = cropRect();
-      q = EyeTrack.analyse(src, r.x, r.y, r.side, "grid");
+      q = analyseCrop(r);
       warns.push("The crop was re-centred on the cornea automatically.");
     }
   }

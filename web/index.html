@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f3b3a">
 <title>FrontEye — smartphone front-of-eye screening</title>
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <header class="top">
@@ -46,7 +46,7 @@
         <video id="video" playsinline muted></video>
         <canvas id="overlay" width="256" height="256" aria-hidden="true"></canvas>
         <div id="camGuide" class="guide" aria-hidden="true"></div>
-        <div id="cueText" class="cue" role="status" aria-live="polite">Starting camera…</div>
+        <div class="cue" role="status" aria-live="polite"><span id="cueText">Opening the camera</span><small id="cueSub"></small></div>
         <div class="meter" aria-hidden="true"><div id="meterFill"></div></div>
         <div class="cambar">
           <button id="btnTorch" class="chip" hidden>🔦 Flash off</button>
@@ -54,8 +54,8 @@
           <button id="btnCloseCam" class="chip">Cancel</button>
         </div>
       </div>
-      <p class="hint">The photo is taken <b>automatically</b> once the eye is centred, close enough and sharp.
-        Listen for the voice and the beeps: they speed up as you get closer to the right spot.</p>
+      <p class="hint">Listen and move <b>the phone</b>: <b>Left</b>, <b>Right</b>, <b>Up</b>, <b>Down</b>, <b>Closer</b>, <b>Farther</b>.
+        The beeps speed up as you get closer. The flash comes on as you get close, and the photo is taken the moment the eye is lined up and sharp: listen for the shutter.</p>
     </div>
 
     <div id="editBox" hidden>
@@ -125,7 +125,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"
         integrity="sha384-RPL/K8tc0JVaNWsunkEmCzLeieefvFX2UCRLKLmLVChCI6P+CTKhzqF7VIeCc3Zp" crossorigin="anonymous"></script>
-<script src="eyetrack.js?v=5"></script>
-<script src="app.js?v=7"></script>
+<script src="eyetrack.js?v=6"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
