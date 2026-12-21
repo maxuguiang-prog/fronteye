@@ -54,7 +54,11 @@ function html(strings, ...vals) {
 /** Plain text with **bold** markers: escape first, then turn markers into <b>. */
 const rich = (text) => new SafeHTML(esc(text).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"));
 const TT = window.trustedTypes && trustedTypes.createPolicy
-  ? trustedTypes.createPolicy("fronteye", { createHTML: (s) => s }) : null;
+  ? trustedTypes.createPolicy("fronteye", {
+      createHTML: (s) => s,
+      // the only script URL this page ever creates: its own eye-tracking worker
+      createScriptURL: (u) => { if (!/^eyetrack\.js\?v=\d+$/.test(u)) throw new TypeError("blocked script URL"); return u; },
+    }) : null;
 function setHTML(el, safe) {
   if (!(safe instanceof SafeHTML)) throw new TypeError("setHTML only accepts html`` output");
   el.innerHTML = TT ? TT.createHTML(safe.s) : safe.s;
@@ -175,8 +179,9 @@ const Sound = (() => {
   }
   /** Speak a cue. By default it is skipped while another is being spoken, or if it was just said.
    *  interrupt: cut off the current phrase. queue: say it right after the current phrase. force: ignore the repeat limits. */
-  function say(text, { force = false, interrupt = force, queue = false, gap = 1600, repeat = 5000 } = {}) {
+  function say(text, { force = false, interrupt = force, queue = false, gap = 1600, repeat = 5000, minGap = 0 } = {}) {
     const now = performance.now();
+    if (!force && interrupt && now - lastAt < minGap) return;
     if (!force && !queue && text === last && now - lastAt < repeat) return;
     if (!force && !queue && !interrupt && (current || now - lastAt < gap)) return;
     last = text; lastAt = now;
@@ -218,10 +223,28 @@ const Sound = (() => {
 const TARGET_R = 0.37;            // model framing: cornea radius / crop side (crop = 2.7 x radius)
 const LIVE_R = 0.15;              // camera guide: cornea radius / view side at ~10 cm (2x zoom where available);
                                   // phones can't focus close enough to fill the frame, so we crop digitally instead
-const GOOD_TICKS = 7;             // ~0.7 s of steady, well-placed, sharp frames before auto-capture
-const FOCUS_MIN_LIVE = 18, FOCUS_BLOCK = 12, FOCUS_WARN = 25;
-const live = { facing: "environment", self: true, good: 0, best: null, bestFocus: 0, timer: 0, prevCue: "", stable: 0, torch: false, torchCap: false, lastSrc: "camera" };
-const bestCanvas = document.createElement("canvas");
+const GOOD_MS = 700;              // 0.7 s of steady, well-placed, sharp frames before auto-capture
+const WORK = 640;                 // camera frames are analysed at this size (enough for a 10 cm eye; much faster)
+const HOLD_MS = 600;              // keep following the eye this long when a shake loses it for a moment
+const STEADY_MS = 500;            // how long the picture must be calm before directions resume
+const SHAKE = 14;                 // picture change (0-255) above which the phone is moving too fast to judge
+const FOCUS_MIN_LIVE = 16, FOCUS_BLOCK = 12, FOCUS_WARN = 25;
+const live = { facing: "environment", self: true, goodMs: 0, best: null, bestFocus: 0, timer: 0, prevCue: "", stable: 0, torch: false, torchCap: false, lastSrc: "camera",
+  sess: 0, busy: false, busySince: 0, lastAt: 0, lastFrameAt: 0, seen: null, seenAt: 0, guideSince: 0, restarts: 0, watchdog: 0 };
+const workCanvas = document.createElement("canvas");
+workCanvas.width = workCanvas.height = WORK;
+const EYE_WORKER = "eyetrack.js?v=5";
+let tracker = null;              // background worker; false = not available, analyse on the page instead
+function getTracker() {
+  if (tracker !== null) return tracker;
+  try {
+    if (typeof OffscreenCanvas === "undefined" || !window.createImageBitmap || !window.Worker) throw new Error("no worker support");
+    tracker = new Worker(TT ? TT.createScriptURL(EYE_WORKER) : EYE_WORKER);
+    tracker.onmessage = (e) => onReading(e.data.q, e.data.id);
+    tracker.onerror = () => { tracker.terminate(); tracker = false; live.busy = false; };
+  } catch (e) { tracker = false; }
+  return tracker;
+}
 
 async function startCamera() {
   stopCamera(false);
@@ -230,14 +253,14 @@ async function startCamera() {
     // same-site relative paths only, never another site's image
     if (demo && /^[\w\-./]+$/.test(demo) && !demo.includes("..")) stream = await demoStream(demo);
     else stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: live.facing }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false });
+      video: { facingMode: { ideal: live.facing }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false });
   } catch (e) {
     alert("Camera not available (" + e.name + "). Use 'Upload photo' instead. Camera access needs HTTPS.");
     return false;
   }
   const v = $("video");
   v.srcObject = stream;
-  await v.play();
+  try { await v.play(); } catch (e) { /* the watchdog retries; a tap on the view also resumes it */ }
   Sound.wake();                                        // opening the camera can pause audio on iPhone
   const mirror = live.facing === "user";
   v.classList.toggle("mirror", mirror);
@@ -254,12 +277,45 @@ async function startCamera() {
   if (caps.zoom && caps.zoom.max >= 1.5) {
     try { await track.applyConstraints({ advanced: [{ zoom: Math.min(2, caps.zoom.max) }] }); } catch (e) {}
   }
-  live.good = 0; live.best = null; live.bestFocus = 0; live.guideSince = 0;
+  resetTracking();
   Sound.say(live.self ? "Hold the phone about 10 centimetres from your eye." : "Point the camera at the eye.", { queue: true });
-  tick();
+  live.sess++;
+  nextFrame();
+  clearInterval(live.watchdog);
+  live.watchdog = setInterval(watchdog, 500);
   return true;
 }
-$("btnCamera").onclick = () => { Sound.unlock("Opening the camera."); live.lastSrc = "camera"; startCamera(); loadModel().catch(console.error); };
+function resetTracking() {
+  if (live.best && live.best.bmp) live.best.bmp.close();
+  Object.assign(live, { goodMs: 0, best: null, bestFocus: 0, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
+    lastAt: performance.now(), lastFrameAt: performance.now() });
+  const t = getTracker();
+  if (t) t.postMessage({ reset: true }); else EyeTrack.resetMotion();
+}
+/** Keeps the camera view alive: resumes a paused video, restarts a camera that stopped sending pictures. */
+function watchdog() {
+  if (!stream) { clearInterval(live.watchdog); return; }
+  const v = $("video"), now = performance.now();
+  if (v.paused) v.play().catch(() => {});
+  if (live.busy && now - live.busySince > 1500) {            // the worker stopped answering: carry on without it
+    if (tracker) tracker.terminate();
+    tracker = false; live.busy = false; nextFrame();
+  }
+  if (v.currentTime !== live.videoTime) { live.videoTime = v.currentTime; live.lastFrameAt = now; }
+  const quiet = now - live.lastFrameAt;
+  live.paused = quiet > 1500;
+  if (live.paused) $("cueText").textContent = "Camera paused. Tap the picture to resume.";
+  if (quiet > 4000 && live.restarts < 2) { live.restarts++; startCamera(); }
+}
+$("btnCamera").onclick = () => { Sound.unlock("Opening the camera."); live.lastSrc = "camera"; live.restarts = 0; startCamera(); prefetchModel(); };
+$("cameraBox").addEventListener("click", (e) => { if (e.target.closest("button")) return; const v = $("video"); if (stream && v.paused) v.play().catch(() => {}); });
+/** Download the model while the camera runs, but build it only after the photo: building it blocks the page for a second or two. */
+function prefetchModel() {
+  if (session || prefetchModel.done) return;
+  prefetchModel.done = true;
+  fetch("model/model.onnx").then((r) => r.arrayBuffer()).catch(() => { prefetchModel.done = false; });
+  if (!meta) fetchJSON("model/model_meta.json").then((m) => { meta = meta || validateMeta(m); }).catch(() => {});
+}
 
 async function setTorch(on) {
   const track = stream && stream.getVideoTracks()[0];
@@ -269,7 +325,8 @@ async function setTorch(on) {
 }
 $("btnTorch").onclick = () => setTorch(!live.torch);
 function stopCamera(hide = true) {
-  clearTimeout(live.timer);
+  clearTimeout(live.timer); clearInterval(live.watchdog);
+  live.sess++; live.busy = false;
   Sound.beep(0);
   if (stream) stream.getTracks().forEach((t) => t.stop());
   stream = null;
@@ -340,46 +397,107 @@ function unstick(cue, now) {
   return { k: "stuck", lvl: 0, text: "Let's start again. Move back, then point the camera at the eye." };
 }
 
-function tick() {
+function nextFrame() {
   if (!stream) return;
-  const v = $("video");
-  const t0 = performance.now();
-  if (v.readyState >= 2 && v.videoWidth) {
-    const sq = viewSquare(v);
-    const q = EyeTrack.analyse(v, sq.x, sq.y, sq.s);
-    const cue = unstick(cueFor(q), t0);
-    drawOverlay(q, cue);
-    $("camGuide").className = "guide l" + cue.lvl;
-    $("cueText").textContent = cue.k === "good" ? `Hold still… ${Math.max(1, GOOD_TICKS - live.good)}` : cue.text;
-    // speak only once a cue has held for 2 readings, so jitter doesn't cause chatter
-    live.stable = cue.k === live.prevCue ? live.stable + 1 : 0;
-    live.prevCue = cue.k;
-    if (live.stable === 1 || (live.stable > 1 && cue.k !== "good")) Sound.say(cue.text, { interrupt: cue.k === "good" });
-    Sound.beep([0, 900, 520, 260, 110][cue.lvl], [0, 440, 560, 720, 940][cue.lvl]);
-    if (cue.k === "good") {
-      live.good++;
-      if (q.focus > live.bestFocus) { live.bestFocus = q.focus; live.best = { canvas: grab(v, sq, bestCanvas), q }; }
-      if (live.good >= GOOD_TICKS) {
-        const img = live.best.canvas, det = live.best.q;
-        const copy = document.createElement("canvas");
-        copy.width = copy.height = img.width;
-        copy.getContext("2d").drawImage(img, 0, 0);
-        return finishCapture(copy, det);
-      }
-    } else {
-      live.good = Math.max(0, live.good - 2);      // brief wobble doesn't reset progress completely
-      if (!live.good) { live.best = null; live.bestFocus = 0; }
-    }
-    $("meterFill").style.width = Math.round(100 * (cue.k === "good" ? 0.6 + 0.4 * live.good / GOOD_TICKS : 0.6 * (cue.prog || 0))) + "%";
-  }
-  live.timer = setTimeout(tick, Math.max(40, 110 - (performance.now() - t0)));
+  clearTimeout(live.timer);
+  live.timer = setTimeout(onFrame, 25);          // a reading is only started when the last one has come back
 }
-
+/** One new camera picture: hand a small copy to the worker (or analyse it here if there is no worker). */
+async function onFrame() {
+  if (!stream) return;
+  const v = $("video"), now = performance.now(), sess = live.sess;
+  if (live.busy || v.readyState < 2 || !v.videoWidth) return nextFrame();
+  const sq = viewSquare(v), t = getTracker();
+  if (t) {
+    live.busy = true; live.busySince = now;
+    try {
+      const bmp = await createImageBitmap(v, sq.x, sq.y, sq.s, sq.s, { resizeWidth: WORK, resizeHeight: WORK, resizeQuality: "medium" });
+      if (sess !== live.sess || !tracker) { bmp.close(); live.busy = false; }
+      else tracker.postMessage({ id: sess, bmp }, [bmp]);
+    } catch (e) { live.busy = false; tracker = false; }
+  } else if (now - live.lastAt > 70) {            // on the page: leave time between readings for the camera view
+    const g = workCanvas.getContext("2d");
+    g.drawImage(v, sq.x, sq.y, sq.s, sq.s, 0, 0, WORK, WORK);
+    const q = EyeTrack.analyse(workCanvas, 0, 0, WORK);
+    q.motion = EyeTrack.motion(workCanvas, 0, 0, WORK);
+    onReading(q, sess);
+  }
+  nextFrame();
+}
+/** A reading came back: steady it, turn it into a cue, speak, and capture once it has been good for GOOD_MS. */
+function onReading(raw, sess) {
+  live.busy = false;
+  if (!stream || sess !== live.sess || !raw) return;
+  if (raw.error) { if (tracker) tracker.terminate(); tracker = false; return; }
+  const now = performance.now(), dt = Math.min(200, now - live.lastAt);
+  live.lastAt = now;
+  const shaking = raw.motion > SHAKE;
+  let q = raw;
+  if (q.found) {
+    // smooth small movements so the circle and the directions don't jitter; follow big jumps at once
+    const p = live.seen;
+    if (p && now - live.seenAt < 300 && Math.hypot(q.x - p.x, q.y - p.y) < 0.12) {
+      q = { ...q, x: 0.5 * p.x + 0.5 * q.x, y: 0.5 * p.y + 0.5 * q.y, r: 0.5 * p.r + 0.5 * q.r };
+    }
+    live.seen = q; live.seenAt = now;
+  }
+  const lost = !q.found && live.seen && now - live.seenAt < HOLD_MS;
+  live.stableFound = q.found && !shaking ? (live.stableFound || 0) + 1 : 0;
+  let cue;
+  // stay on "Hold steady" until the picture has been calm for STEADY_MS, so the message doesn't flicker
+  if (lost || (shaking && (q.found ? q.focus < FOCUS_MIN_LIVE : live.seen))) live.steadyUntil = now + STEADY_MS;
+  if (now < (live.steadyUntil || 0) && !(q.found && !shaking && q.focus >= FOCUS_MIN_LIVE && live.stableFound >= 4))
+    cue = { k: "steady", lvl: 2, prog: 0.3, text: "Hold steady." };
+  else cue = unstick(cueFor(q), now);
+  drawOverlay(lost ? { ...live.seen, faded: true } : q, cue);
+  $("camGuide").className = "guide l" + cue.lvl;
+  if (live.paused) return;                               // the picture is frozen: readings of it mean nothing
+  $("cueText").textContent = cue.k === "good" ? "Perfect. Hold still…" : cue.text;
+  // speak a new cue as soon as it has held for two readings, cutting off the old one
+  live.stable = cue.k === live.prevCue ? live.stable + 1 : 0;
+  live.prevCue = cue.k;
+  if (live.stable >= 1) Sound.say(cue.text, { interrupt: true, minGap: 700, repeat: 4000 });
+  Sound.beep([0, 900, 520, 260, 110][cue.lvl], [0, 440, 560, 720, 940][cue.lvl]);
+  if (cue.k === "good") {
+    live.goodMs += dt;
+    if (q.focus > live.bestFocus) { live.bestFocus = q.focus; keepBest(q); }
+    if (live.goodMs >= GOOD_MS && live.best) return captureBest();
+  } else if (cue.k !== "steady") {
+    live.goodMs = Math.max(0, live.goodMs - 2 * dt);      // a brief wobble doesn't reset progress completely
+    if (!live.goodMs) { if (live.best && live.best.bmp) live.best.bmp.close(); live.best = null; live.bestFocus = 0; }
+  }
+  $("meterFill").style.width = Math.round(100 * (cue.k === "good" ? 0.6 + 0.4 * Math.min(1, live.goodMs / GOOD_MS) : 0.6 * (cue.prog || 0))) + "%";
+}
+/** Keep the sharpest good frame at full quality, copied without blocking the page. */
+function keepBest(q) {
+  const v = $("video"), sq = viewSquare(v), out = Math.min(sq.s, 1440), sess = live.sess;
+  const entry = { q, bmp: null, ready: null };
+  entry.ready = createImageBitmap(v, sq.x, sq.y, sq.s, sq.s, { resizeWidth: out, resizeHeight: out, resizeQuality: "high" })
+    .then((b) => { if (live.best === entry && sess === live.sess) entry.bmp = b; else b.close(); })
+    .catch(() => { entry.canvas = grab(v, sq); });
+  if (live.best && live.best.bmp) live.best.bmp.close();
+  live.best = entry;
+}
+async function captureBest() {
+  const best = live.best, sess = live.sess;
+  live.sess++;                                           // stop handling readings while the copy finishes
+  await best.ready;
+  if (sess + 1 !== live.sess || !stream) return;
+  let copy = best.canvas;
+  if (!copy) {
+    copy = document.createElement("canvas");
+    copy.width = copy.height = best.bmp.width;
+    copy.getContext("2d").drawImage(best.bmp, 0, 0);
+    best.bmp.close();
+  }
+  live.best = null;
+  finishCapture(copy, best.q);
+}
 function drawOverlay(q, cue) {
   const c = $("overlay"), g = c.getContext("2d");
   g.clearRect(0, 0, c.width, c.height);
   if (!q.found) return;
-  g.strokeStyle = cue.lvl >= 4 ? "#3ddc84" : "rgba(255,255,255,.85)";
+  g.strokeStyle = q.faded ? "rgba(255,255,255,.4)" : cue.lvl >= 4 ? "#3ddc84" : "rgba(255,255,255,.85)";
   g.lineWidth = 3;
   g.beginPath();
   g.arc(q.x * c.width, q.y * c.height, q.r * c.width, 0, 2 * Math.PI);

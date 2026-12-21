@@ -4,11 +4,16 @@
 "use strict";
 const EyeTrack = (() => {
   const N = 128;
-  const cv = document.createElement("canvas");
-  cv.width = cv.height = N;
+  const IN_PAGE = typeof document !== "undefined";
+  const mkCanvas = (w) => { if (!IN_PAGE) return new OffscreenCanvas(w, w); const k = document.createElement("canvas"); k.width = k.height = w; return k; };
+  const cv = mkCanvas(N);
   const ctx = cv.getContext("2d", { willReadFrequently: true });
   const gray = new Float32Array(N * N), sat = new Float32Array(N * N), skin = new Float32Array(N * N), tmp = new Float32Array(N * N);
-  const acc = new Float32Array(N * N), box = new Float32Array(N * N);
+  // vote counts are whole numbers, so integer arrays give the same sums faster
+  const acc = new Int32Array(N * N), box = new Int32Array(N * N), hsum = new Int32Array(N * N);
+  // mild preference for a central position, worked out once instead of for every pixel at every radius
+  const CENTRE = new Float64Array(N * N);
+  for (let i = 0; i < N * N; i++) CENTRE[i] = 1 - 0.35 * Math.hypot((i % N) / N - 0.5, ((i / N) | 0) / N - 0.5);
 
   function blur(a) {               // 3x3 box blur, in place
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -79,31 +84,32 @@ const EyeTrack = (() => {
         const cx = Math.round(ex[k] - r * ux[k]), cy = Math.round(ey[k] - r * uy[k]);
         if (cx >= 0 && cy >= 0 && cx < N && cy < N) acc[cy * N + cx] += 1;
       }
-      // 5x5 window sum (tolerates small radius error / ellipse)
+      // 5x5 window sum (tolerates small radius error / ellipse): running sums along rows, then down columns
       for (let y = 0; y < N; y++) {
-        let s = 0;
-        for (let x = -2; x < N + 2; x++) {
-          if (x + 2 < N) s += acc[y * N + x + 2];
-          if (x - 3 >= 0) s -= acc[y * N + x - 3];
-          if (x >= 0 && x < N) tmp[y * N + x] = s;
+        const b = y * N;
+        let s = acc[b] + acc[b + 1];
+        for (let x = 0; x < N; x++) {
+          if (x + 2 < N) s += acc[b + x + 2];
+          if (x >= 3) s -= acc[b + x - 3];
+          hsum[b + x] = s;
         }
       }
-      for (let x = 0; x < N; x++) {
-        let s = 0;
-        for (let y = -2; y < N + 2; y++) {
-          if (y + 2 < N) s += tmp[(y + 2) * N + x];
-          if (y - 3 >= 0) s -= tmp[(y - 3) * N + x];
-          if (y >= 0 && y < N) box[y * N + x] = s;
+      for (let i = 0; i < N; i++) box[i] = hsum[i] + hsum[i + N] + hsum[i + 2 * N];
+      for (let y = 1; y < N; y++) {
+        const b = y * N, add = y + 2 < N ? (y + 2) * N : -1, sub = y >= 3 ? (y - 3) * N : -1;
+        for (let x = 0; x < N; x++) {
+          let v = box[b - N + x];
+          if (add >= 0) v += hsum[add + x];
+          if (sub >= 0) v -= hsum[sub + x];
+          box[b + x] = v;
         }
       }
       const circ = 2 * Math.PI * r;
       for (let i = 0; i < N * N; i++) {
         if (box[i] < 6) continue;
-        const x = i % N, y = (i / N) | 0;
-        const dc = Math.hypot(x / N - 0.5, y / N - 0.5);
         // fraction of circumference supported, mild preference for central position
-        const sc = (box[i] / circ) * (1 - 0.35 * dc);
-        if (sc > best.score) best = { score: sc, x, y, r };
+        const sc = (box[i] / circ) * CENTRE[i];
+        if (sc > best.score) best = { score: sc, x: i % N, y: (i / N) | 0, r };
       }
       if (best.score > 0) cands.push(best);
     }
@@ -189,14 +195,17 @@ const EyeTrack = (() => {
 
   function ringMean(cx, cy, r0, r1, sidesOnly, buf = gray) {
     let s = 0, n = 0;
-    const R = Math.ceil(r1);
-    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
-      const d = Math.hypot(dx, dy);
-      if (d < r0 || d > r1) continue;
-      if (sidesOnly && Math.abs(dy) > Math.abs(dx) * 0.6) continue;   // sclera is left/right of cornea
-      const x = cx + dx, y = cy + dy;
-      if (x < 0 || y < 0 || x >= N || y >= N) continue;
-      s += buf[y * N + x]; n++;
+    const R = Math.ceil(r1), a2 = r0 * r0, b2 = r1 * r1;
+    // only rows and columns inside the picture, and squared distances (no square roots): same result, far faster
+    const y0 = Math.max(-R, -cy), y1 = Math.min(R, N - 1 - cy), x0 = Math.max(-R, -cx), x1 = Math.min(R, N - 1 - cx);
+    for (let dy = y0; dy <= y1; dy++) {
+      const row = (cy + dy) * N + cx, dy2 = dy * dy, ady = Math.abs(dy);
+      for (let dx = x0; dx <= x1; dx++) {
+        const d2 = dx * dx + dy2;
+        if (d2 < a2 || d2 > b2) continue;
+        if (sidesOnly && ady > Math.abs(dx) * 0.6) continue;   // sclera is left/right of cornea
+        s += buf[row + dx]; n++;
+      }
     }
     return n ? s / n : 0;
   }
@@ -235,6 +244,7 @@ const EyeTrack = (() => {
 
   /** Detect in a region; if nothing is found, look again in sub-squares for a small (far-away) eye.
    *  tiles: "centre" (live camera: user aims roughly) or "grid" (uploads: eye can be anywhere). */
+  let altSize = false;
   function detectMulti(src, sx, sy, side, tiles = "centre") {
     // An uploaded photo may be an unusual or badly infected eye, so a doubtful match is kept (eyeLike = false)
     // and used only if nothing better turns up. The live camera must be sure before it gives directions.
@@ -247,7 +257,9 @@ const EyeTrack = (() => {
     const subs = tiles === "grid"
       ? [[0.5, 0.5], [0.3, 0.3], [0.7, 0.3], [0.3, 0.7], [0.7, 0.7], [0.5, 0.3], [0.5, 0.7], [0.3, 0.5], [0.7, 0.5]]
       : [[0.5, 0.5]];
-    for (const k of [0.45, 0.25]) {
+    // live camera: try one size of sub-square per frame, alternating, so a frame with no eye costs 2 searches, not 3
+    const sizes = lenient ? [0.45, 0.25] : [(altSize = !altSize) ? 0.45 : 0.25];
+    for (const k of sizes) {
       for (const [cx, cy] of subs) {
         const s = side * k, x0 = sx + cx * side - s / 2, y0 = sy + cy * side - s / 2;
         load(src, x0, y0, s);
@@ -263,6 +275,23 @@ const EyeTrack = (() => {
     return doubtful || { d, mean, gl };
   }
 
+  /** How much the picture changed since the last call (mean brightness change, 0-255, on a 32 x 32 thumbnail). */
+  const M = 32, mcv = mkCanvas(M), mctx = mcv.getContext("2d", { willReadFrequently: true });
+  let prevThumb = null;
+  function motion(src, sx, sy, side) {
+    mctx.drawImage(src, sx, sy, side, side, 0, 0, M, M);
+    const d = mctx.getImageData(0, 0, M, M).data, t = new Float32Array(M * M);
+    let diff = 0;
+    for (let i = 0; i < M * M; i++) {
+      t[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+      if (prevThumb) diff += Math.abs(t[i] - prevThumb[i]);
+    }
+    const out = prevThumb ? diff / (M * M) : 0;
+    prevThumb = t;
+    return out;
+  }
+  function resetMotion() { prevThumb = null; }
+
   /** Full quality report for a square region of src. */
   function analyse(src, sx, sy, side, tiles) {
     const { d, mean, gl } = detectMulti(src, sx, sy, side, tiles);
@@ -270,5 +299,23 @@ const EyeTrack = (() => {
     return { ...d, mean, glare: gl, focus: f, corneaPx: d.found ? 2 * d.r * side : 0 };
   }
 
-  return { N, load, detect, detectMulti, sharpness, glare, focus, analyse };
+  return { N, load, detect, detectMulti, sharpness, glare, focus, analyse, motion, resetMotion };
 })();
+
+/* Run as a background worker (new Worker("eyetrack.js")): the page sends a small ImageBitmap of each camera
+   frame and gets the reading back, so the camera view and the page never wait for the analysis. */
+if (typeof document === "undefined" && typeof self !== "undefined" && typeof self.postMessage === "function") {
+  self.onmessage = (e) => {
+    const { id, bmp, reset } = e.data || {};
+    if (reset) EyeTrack.resetMotion();
+    if (!bmp) return;
+    let q;
+    try {
+      const w = Math.min(bmp.width, bmp.height);
+      q = EyeTrack.analyse(bmp, 0, 0, w);
+      q.motion = EyeTrack.motion(bmp, 0, 0, w);
+    } catch (err) { q = { error: String(err && err.message || err) }; }
+    bmp.close();
+    self.postMessage({ id, q });
+  };
+}
