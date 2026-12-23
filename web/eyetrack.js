@@ -157,7 +157,7 @@ const EyeTrack = (() => {
       // a frame full of skin is a hand or a cheek, not an eye held too close
       if (tooClose && ringMean(N / 2, N / 2, 0, 0.7 * N, false, skin) > SKIN_FRAME) tooClose = false;
     }
-    return { found: eyeLike || (lenient && top.p >= P_DOUBT), eyeLike, conf, x: top.x / N, y: top.y / N, r: top.r / N, contrast: top.contrast,
+    return { found: eyeLike || (lenient && top.p >= P_DOUBT), eyeLike, conf, p: top.p, x: top.x / N, y: top.y / N, r: top.r / N, contrast: top.contrast,
              support: top.score, outside: top.outside, tooClose };
   }
 

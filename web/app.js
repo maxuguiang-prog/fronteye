@@ -128,16 +128,17 @@ const VOICE = {
   "Voice on": [13.112, 0.609],
   "Self mode": [13.821, 0.673],
   "Helper mode": [14.594, 0.606],
-  "Photo is too dark. Turn on the flashlight and retake": [15.299, 3.333],
-  "Photo is overexposed. Move the phone back a little and retake": [18.732, 3.678],
-  "Can't find the eye. Fill the circle with the coloured part of the eye and retake": [22.511, 4.007],
-  "This may not be a clear photo of an eye. Retake it with the coloured part and the white on both sides in view": [26.617, 5.172],
-  "Photo is too far away: the eye is too small. Move the phone closer, to about 10 cm, and retake": [31.89, 6.916],
-  "Photo is too blurry. Hold the phone steady, tap to focus and retake": [38.905, 4.495],
-  "No front-of-eye condition flagged": [43.5, 1.581],
-  "Possible corneal infection: see an eye doctor today": [45.181, 2.887],
-  "Signs worth an eye exam": [48.168, 1.355],
-  "Minor surface findings": [49.623, 1.357]
+  "Tap the white button": [15.299, 1.019],
+  "Photo is too dark. Turn on the flashlight and retake": [16.419, 3.333],
+  "Photo is overexposed. Move the phone back a little and retake": [19.852, 3.678],
+  "Can't find the eye. Fill the circle with the coloured part of the eye and retake": [23.63, 4.007],
+  "This may not be a clear photo of an eye. Retake it with the coloured part and the white on both sides in view": [27.737, 5.172],
+  "Photo is too far away: the eye is too small. Move the phone closer, to about 10 cm, and retake": [33.009, 6.916],
+  "Photo is too blurry. Hold the phone steady, tap to focus and retake": [40.025, 4.495],
+  "No front-of-eye condition flagged": [44.62, 1.581],
+  "Possible corneal infection: see an eye doctor today": [46.3, 2.887],
+  "Signs worth an eye exam": [49.287, 1.355],
+  "Minor surface findings": [50.742, 1.357]
 };
 const Sound = (() => {
   let ac = null, on = true, last = "", lastAt = -1e9, beepTimer = null, beepGap = 0, beepHz = 660;
@@ -151,7 +152,7 @@ const Sound = (() => {
   /** Fetch the recordings as soon as the page opens, so they are ready before the camera is. */
   function load() {
     if (clips || loading) return;
-    loading = fetch("voice/voice.wav", { credentials: "same-origin" })
+    loading = fetch("voice/voice.wav?v=2", { credentials: "same-origin" })
       .then((r) => { if (!r.ok) throw new Error("voice: HTTP " + r.status); return r.arrayBuffer(); })
       .then((b) => new Promise((ok, no) => {
         const C = window.OfflineAudioContext || window.webkitOfflineAudioContext;
@@ -286,11 +287,11 @@ const HOLD_MS = 600;              // keep following the eye this long when a sha
 const STEADY_MS = 500;            // how long the picture must be calm before directions resume
 const SHAKE = 14;                 // picture change (0-255) above which the phone is moving too fast to judge
 const FOCUS_MIN_LIVE = 16, FOCUS_BLOCK = 12, FOCUS_WARN = 25;
-const live = { facing: "environment", self: true, goodMs: 0, best: null, bestFocus: 0, timer: 0, prevCue: "", stable: 0, torch: false, torchCap: false, lastSrc: "camera",
+const live = { facing: "environment", self: true, best: null, timer: 0, prevCue: "", stable: 0, torch: false, torchCap: false, lastSrc: "camera",
   sess: 0, bitmapErrors: 0, busy: false, busySince: 0, lastAt: 0, lastFrameAt: 0, seen: null, seenAt: 0, guideSince: 0, restarts: 0, watchdog: 0 };
 const workCanvas = document.createElement("canvas");
 workCanvas.width = workCanvas.height = WORK;
-const EYE_WORKER = "eyetrack.js?v=6";
+const EYE_WORKER = "eyetrack.js?v=7";
 let tracker = null;              // background worker; false = not available, analyse on the page instead
 function getTracker() {
   if (tracker !== null) return tracker;
@@ -331,10 +332,11 @@ async function startCamera() {
   const caps = track.getCapabilities ? track.getCapabilities() : {};
   live.torchCap = !!caps.torch;
   $("btnTorch").hidden = !live.torchCap;
-  live.torch = false; live.torchManual = false; live.noEyeSince = 0;          // the flash comes on only when needed (see torchFor)
+  live.torch = false; live.torchManual = false; live.torchFailed = false; live.torchAskedAt = 0; live.zoom = 0; live.noEyeSince = 0;          // the flash comes on only when needed (see torchFor)
   // 2x optical/digital zoom lets the phone stay at a distance where it can still focus
   if (caps.zoom && caps.zoom.max >= 1.5) {
-    try { await track.applyConstraints({ advanced: [{ zoom: Math.min(2, caps.zoom.max) }] }); } catch (e) {}
+    const zoom = Math.min(2, caps.zoom.max);
+    try { await track.applyConstraints({ advanced: [{ zoom }] }); live.zoom = zoom; } catch (e) {}
   }
   if (!stream) return false;
   resetTracking();
@@ -346,7 +348,7 @@ async function startCamera() {
 }
 function resetTracking() {
   dropBest();
-  Object.assign(live, { recent: [], rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, goodMs: 0, best: null, bestFocus: 0, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
+  Object.assign(live, { recent: [], rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, openedAt: performance.now(), inView: 0, nearView: 0, maybeView: 0, copying: false, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
     lastAt: performance.now(), lastFrameAt: performance.now() });
   const t = getTracker();
   if (t) t.postMessage({ reset: true }); else EyeTrack.resetMotion();
@@ -379,8 +381,21 @@ function prefetchModel() {
 async function setTorch(on) {
   const track = stream && stream.getVideoTracks()[0];
   if (!track) return;
-  try { await track.applyConstraints({ advanced: [{ torch: on }] }); if (on && !live.torch) live.torchOnAt = performance.now(); live.torch = on; } catch (e) { live.torch = false; }
+  if (on) live.torchAskedAt = live.torchAskedAt || performance.now();
+  try {
+    // some phones forget the zoom when only the flash is set, so send both together
+    try { await track.applyConstraints({ advanced: [live.zoom ? { torch: on, zoom: live.zoom } : { torch: on }] }); }
+    catch (e) { if (!live.zoom) throw e; await track.applyConstraints({ advanced: [{ torch: on }] }); }
+    if (on && !live.torch) live.torchOnAt = performance.now();
+    live.torch = on;
+  } catch (e) { live.torch = false; if (on) live.torchFailed = true; }
   $("btnTorch").textContent = live.torch ? "🔦 Flash on" : "🔦 Flash off";
+}
+/** The flash is fully on, or this phone can't or won't switch it on. A flash that never answers must not block the photo. */
+function flashReady(now) {
+  if (!live.torchCap || live.torchManual || live.torchFailed) return true;
+  if (live.torch) return now - live.torchOnAt >= 350;
+  return !!live.torchAskedAt && now - live.torchAskedAt > 1000;
 }
 $("btnTorch").onclick = () => { live.torchManual = true; setTorch(!live.torch); };
 function stopCamera(hide = true) {
@@ -506,7 +521,7 @@ function onReading(raw, sess) {
   live.busy = false;
   if (!stream || sess !== live.sess || !raw) return;
   if (raw.error) { if (tracker) tracker.terminate(); tracker = false; return; }
-  const now = performance.now(), dt = Math.min(200, now - live.lastAt);
+  const now = performance.now(), dt = Math.min(700, now - live.lastAt);
   live.lastAt = now;
   const shaking = raw.motion > SHAKE;
   let q = raw;
@@ -529,18 +544,21 @@ function onReading(raw, sess) {
   if (now < (live.steadyUntil || 0) && !(q.found && !shaking && q.focus >= FOCUS_MIN_LIVE && live.stableFound >= 4))
     cue = { k: "steady", lvl: 2, prog: 0.3, text: "Hold still" };
   else cue = unstick(cueFor(q), now);
+  const due = trackEye(q, now, dt);
+  // it can't recognise this eye (a very red one, for example): every 8 s, say how to take the photo by hand
+  if (/^(noeye|stuck)$/.test(cue.k) && now - live.openedAt > 8000 && (now - live.openedAt) % 8000 < 2600)
+    cue = { k: "tap", lvl: 0, text: "Tap the white button" };
+  // probably an eye, held in the middle, but not certain: ask for stillness instead of "Find the eye"
+  if (!q.found && live.maybeView > 400) cue = { k: "steady", lvl: 2, prog: 0.5, text: "Hold still" };
   drawOverlay(lost ? { ...live.seen, faded: true } : q, cue);
   $("camGuide").className = "guide l" + cue.lvl;
   if (live.paused) return;                               // the picture is frozen: readings of it mean nothing
+  if (due) return captureBest();
   // A cue is used once it holds for two readings in a row (about a tenth of a second). The word on screen and the
   // spoken word change at the same moment, so they always match.
   live.stable = cue.k === live.prevCue ? live.stable + 1 : 0;
   live.prevCue = cue.k;
   live.recent = (live.recent || []).concat(cue).slice(-6);
-  // only frames taken with the flash fully on (where the phone has one) can become the photo
-  const flashReady = !live.torchCap || live.torchManual || (live.torch && now - live.torchOnAt >= 350);
-  if ((cue.k === "good" || cue.k === "focus" || cue.k === "glare") && flashReady) { if (q.focus > live.bestFocus) { live.bestFocus = q.focus; keepBest(q); } }
-  else { dropBest(); live.bestFocus = 0; }
   if (live.stable < 1) {
     // two cues keep swapping: after half a second, go with whichever has been more common
     if (now - (live.committedAt || 0) < 500 || live.recent.length < 4) return;
@@ -550,8 +568,8 @@ function onReading(raw, sess) {
   }
   if (cue.k === "good") {
     // the photo is taken with the flash on: switch it on if it isn't, and allow ~0.35 s for the camera to adjust
-    if (live.torchCap && !live.torch && !live.torchManual) setTorch(true);
-    if (flashReady && live.best) return captureBest();
+    if (live.torchCap && !live.torchAskedAt && !live.torch && !live.torchManual) setTorch(true);
+    if (live.best && live.best.focus >= FOCUS_MIN_LIVE) return captureBest();
   }
   // let the word being spoken finish (under a second); then the screen and the voice change together
   if (Sound.busy && cue.text !== $("cueText").textContent) return;
@@ -570,50 +588,62 @@ function setCue(cue) {
 }
 /** Flash only for the last part of lining up (or when it's too dark to see), off again the moment the photo is taken. */
 function torchFor(cue, q, now) {
-  if (!live.torchCap || live.torch || live.torchManual) return;     // never override the Flash button
+  if (!live.torchCap || live.torch || live.torchManual || live.torchAskedAt) return;     // never override the Flash button
   if (cue.k !== "noeye") live.noEyeSince = 0; else live.noEyeSince = live.noEyeSince || now;
   const near = q.found && q.r / LIVE_R > 0.55;
-  if (cue.k === "dark" || near || (live.noEyeSince && now - live.noEyeSince > 2500)) setTorch(true);
+  if (cue.k === "dark" || near || live.maybeView > 400 || (live.noEyeSince && now - live.noEyeSince > 2500)) setTorch(true);
 }
-/** Keep the sharpest good frame at full quality, copied without blocking the page. */
-function keepBest(q) {
-  // Keep a full-quality copy of the sharpest well-placed frame. Copies are made without blocking the page, at most
-  // every 150 ms; an older copy is released only once it is no longer the one that will be used.
-  const now = performance.now();
-  if (live.best && now - live.best.at < 150) return;
+/** Time limits, so an eye held in front of the camera always gets its photo. The live cue asks for a steady, centred,
+ *  sharp eye and captures at once when it gets one. Hands shake, focus hunts and some frames are missed, so alongside it
+ *  this adds up how long an eye has been in view and then settles for the sharpest frame so far.
+ *  Returns true when the photo is due. The photo check afterwards still refuses one that is too blurry to judge. */
+function trackEye(q, now, dt) {
+  const size = (q.r || 0) / LIVE_R, off = Math.max(Math.abs(q.x - 0.5), Math.abs(q.y - 0.5));
+  const near = q.found && off < 0.3 && size > 0.55 && size < 2.6;
+  const inView = near && off < 0.2 && size >= 0.72 && size < 2.2;
+  const maybe = near || (!q.found && q.p >= 0.3 && off < 0.2 && size > 0.6 && size < 2.6);
+  const add = (t, yes) => Math.max(0, t + (yes ? dt : -0.25 * dt));       // a missed frame doesn't restart the wait
+  live.inView = add(live.inView, inView);
+  live.nearView = add(live.nearView, near);
+  live.maybeView = add(live.maybeView, maybe);
+  if (maybe) keepBest(q, now);
+  else if (live.best && now - live.best.at > 2500) dropBest();
+  const f = live.best ? live.best.focus : -1;
+  if (f < 0) return false;
+  return (live.inView > 900 && f >= FOCUS_MIN_LIVE) || (live.nearView > 1800 && f >= FOCUS_BLOCK) || live.maybeView > 2200;
+}
+/** Copy this frame at full quality without blocking the page, measure the copy itself, and keep it if it is the sharpest. */
+function keepBest(q, now) {
   const v = $("video");
-  if (!v.videoWidth) return;
+  if (live.copying || !v.videoWidth || !flashReady(now)) return;
   const sq = viewSquare(v), out = Math.min(sq.s, 1440), sess = live.sess;
-  const entry = { q, at: now, bmp: null, canvas: null };
-  entry.ready = createImageBitmap(v, sq.x, sq.y, sq.s, sq.s, { resizeWidth: out, resizeHeight: out, resizeQuality: "high" })
-    .then((b) => { if (sess === live.sess || entry.using) entry.bmp = b; else b.close(); })
-    .catch(() => { try { entry.canvas = grab(v, sq); } catch (e) {} });
-  dropBest();
-  live.best = entry;
+  const done = (img) => {
+    live.copying = false;
+    if (sess !== live.sess || !stream) { if (img.close) img.close(); return; }
+    // measured over an eye-sized area: a pupil or a reflection mistaken for the eye would score far too high
+    const focus = EyeTrack.focus(img, 0, 0, img.width, { found: true, x: q.x, y: q.y, r: Math.max(q.r, 0.72 * LIVE_R) });
+    const b = live.best;                                       // a frame that is surely an eye beats a doubtful one
+    if (b && (b.q.eyeLike === q.eyeLike ? b.focus >= focus : b.q.eyeLike)) { if (img.close) img.close(); return; }
+    dropBest();
+    live.best = { img, focus, q, at: now };
+  };
+  live.copying = true;
+  createImageBitmap(v, sq.x, sq.y, sq.s, sq.s, { resizeWidth: out, resizeHeight: out, resizeQuality: "high" })
+    .catch(() => grab(v, sq)).then(done).catch(() => { live.copying = false; });
 }
 function dropBest() {
-  const old = live.best;
+  if (live.best && live.best.img.close) live.best.img.close();
   live.best = null;
-  if (old && !old.using) old.ready.then(() => { if (old.bmp) { old.bmp.close(); old.bmp = null; } });
 }
-async function captureBest() {
-  const best = live.best, sess = live.sess;
-  if (!best) return;
-  best.using = true;
-  live.sess++;                                           // stop handling readings while the copy finishes
-  await best.ready;
-  if (sess + 1 !== live.sess || !stream) return;
-  let copy = best.canvas;
-  if (!copy && best.bmp) {
-    copy = document.createElement("canvas");
-    copy.width = copy.height = best.bmp.width;
-    copy.getContext("2d").drawImage(best.bmp, 0, 0);
-    best.bmp.close();
-  }
-  if (!copy) { const v = $("video"); copy = grab(v, viewSquare(v)); }   // the copy failed: take the current frame
-  live.best = null;
-  finishCapture(copy, best.q);
+function captureBest() {
+  const { img, q } = live.best;
+  const copy = document.createElement("canvas");
+  copy.width = img.width; copy.height = img.height;
+  copy.getContext("2d").drawImage(img, 0, 0);
+  dropBest();
+  finishCapture(copy, q);
 }
+
 function drawOverlay(q, cue) {
   const c = $("overlay"), g = c.getContext("2d");
   g.clearRect(0, 0, c.width, c.height);

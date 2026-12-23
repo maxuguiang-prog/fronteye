@@ -9,7 +9,7 @@ import numpy as np
 RATE = 16000
 CUES = ["Left", "Right", "Up", "Down", "Closer", "Back", "Hold still", "Find the eye", "Move back, then find the eye", "Too dark",
         "Too bright", "Tilt the phone", "Photo taken", "Opening the camera", "Camera paused. Tap to resume",
-        "Voice on", "Self mode", "Helper mode"]
+        "Voice on", "Self mode", "Helper mode", "Tap the white button"]
 LONG = ["Photo is too dark. Turn on the flashlight and retake", "Photo is overexposed. Move the phone back a little and retake",
         "Can't find the eye. Fill the circle with the coloured part of the eye and retake",
         "This may not be a clear photo of an eye. Retake it with the coloured part and the white on both sides in view",
