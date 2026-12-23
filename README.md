@@ -17,6 +17,7 @@ It doesn't look at the retina.
 | `train/eval_phone.py` | Quick check of the ONNX model on real phone photos. It uses a plain centre crop, not the website's auto-centring, so its scores run lower than the site's |
 | `train/recalib.py` | Re-picks thresholds for a trained checkpoint and shows which labels fire on healthy eyes |
 | `train/eye_scorer.py` | Trains the small eye/not-an-eye scorer used by the live camera (23 measurements per candidate circle → 20 hidden units). Input is candidate data exported from a local browser test rig (real eye photos, drawn eyes, fingers, skin); the weights it prints are pasted into `web/eyetrack.js` |
+| `train/make_voice.py` | Records the spoken directions into `web/voice/voice.wav` with the Windows built-in voice (Windows only) and prints the `VOICE` table for `web/app.js` |
 | `train/detector_harness.js` | Dev-only detector tests. They expect the fixtures to be served at `web/_test/` |
 | `data/` | Downloaded datasets (SLID) and derived caches. `data/web_test_fixtures/` holds the test images, kept out of the served site |
 

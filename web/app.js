@@ -104,31 +104,75 @@ async function loadModel() {
   session = await ort.InferenceSession.create("model/model.onnx", { executionProviders: ["wasm"] });
 }
 
-/* ---------------- sound: speech + beeps ---------------- */
-/* Phones silence web audio in several ways, so this code:
-   - starts audio and speaks a first real phrase inside the tap itself (iPhone only allows speech after that)
-   - asks iPhone for the "playback" audio session, so beeps play even with the silent switch on
-   - wakes audio again after the camera, a call or a screen lock pauses it
-   - speaks one phrase at a time, with a short pause after cancel() (Safari drops a phrase spoken right after it)
-   - retries a phrase that never starts, then tells the user on screen, with beeps still running */
+/* ---------------- sound: recorded words + beeps ---------------- */
+/* The words are short recordings in voice/voice.wav, played through the same audio output as the beeps. Phone speech
+   engines take up to a second to start and lose words that are cut off, so directions often went unheard. A recording
+   starts at once. The phone's own speech engine is only a fallback for when the file could not be loaded. */
+/** phrase: [start, length] in seconds. Made by train/make_voice.py. */
+const VOICE = {
+  "Left": [0.0, 0.544],
+  "Right": [0.644, 0.412],
+  "Up": [1.156, 0.297],
+  "Down": [1.553, 0.415],
+  "Closer": [2.067, 0.548],
+  "Back": [2.715, 0.357],
+  "Hold still": [3.172, 0.653],
+  "Find the eye": [3.925, 0.63],
+  "Move back, then find the eye": [4.655, 1.771],
+  "Too dark": [6.526, 0.535],
+  "Too bright": [7.161, 0.607],
+  "Tilt the phone": [7.868, 0.684],
+  "Photo taken": [8.652, 0.793],
+  "Opening the camera": [9.545, 0.901],
+  "Camera paused. Tap to resume": [10.546, 2.466],
+  "Voice on": [13.112, 0.609],
+  "Self mode": [13.821, 0.673],
+  "Helper mode": [14.594, 0.606],
+  "Photo is too dark. Turn on the flashlight and retake": [15.299, 3.333],
+  "Photo is overexposed. Move the phone back a little and retake": [18.732, 3.678],
+  "Can't find the eye. Fill the circle with the coloured part of the eye and retake": [22.511, 4.007],
+  "This may not be a clear photo of an eye. Retake it with the coloured part and the white on both sides in view": [26.617, 5.172],
+  "Photo is too far away: the eye is too small. Move the phone closer, to about 10 cm, and retake": [31.89, 6.916],
+  "Photo is too blurry. Hold the phone steady, tap to focus and retake": [38.905, 4.495],
+  "No front-of-eye condition flagged": [43.5, 1.581],
+  "Possible corneal infection: see an eye doctor today": [45.181, 2.887],
+  "Signs worth an eye exam": [48.168, 1.355],
+  "Minor surface findings": [49.623, 1.357]
+};
 const Sound = (() => {
   let ac = null, on = true, last = "", lastAt = -1e9, beepTimer = null, beepGap = 0, beepHz = 660;
-  let current = null, next = "", failed = false;      // current = the phrase being spoken (kept so it isn't garbage collected)
+  let clips = null, loading = null;
+  let current = null, next = "";                       // current = the phrase being spoken: { text, stop, timer }
   const synth = window.speechSynthesis || null;
   const canSpeak = !!synth && "SpeechSynthesisUtterance" in window;
   const note = (show) => { const el = $("soundNote"); if (el) el.hidden = !show; };
+  const clipFor = (text) => Object.keys(VOICE).find((k) => text === k || text.startsWith(k + "."));
 
+  /** Fetch the recordings as soon as the page opens, so they are ready before the camera is. */
+  function load() {
+    if (clips || loading) return;
+    loading = fetch("voice/voice.wav", { credentials: "same-origin" })
+      .then((r) => { if (!r.ok) throw new Error("voice: HTTP " + r.status); return r.arrayBuffer(); })
+      .then((b) => new Promise((ok, no) => {
+        const C = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        new C(1, 1, 44100).decodeAudioData(b, ok, no);
+      }))
+      .then((b) => { clips = b; }).catch(() => {}).then(() => { loading = null; });
+  }
   function wake() {
     try {
       if (navigator.audioSession && navigator.audioSession.type !== "playback") navigator.audioSession.type = "playback";
     } catch (e) {}
-    try { if (ac && ac.state !== "running") ac.resume().catch(() => {}); } catch (e) {}
+    try { if (ac && ac.state !== "running") return ac.resume().catch(() => {}); } catch (e) {}
+    return Promise.resolve();
   }
-  /** Must run inside a tap. `phrase` is spoken straight away, which is what unlocks speech on iPhone. */
+  function open() {
+    try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { ac = null; }
+  }
+  /** Must run inside a tap: phones only allow sound after that. */
   function unlock(phrase = "") {
-    try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
-    wake();
-    failed = false; note(false);
+    if (!ac || ac.state === "closed") open();
+    wake(); load(); note(false);
     if (phrase) say(phrase, { force: true });
   }
   function tone(hz, dur = 0.06, vol = 0.14, type = "sine") {
@@ -141,87 +185,95 @@ const Sound = (() => {
     o.connect(g).connect(ac.destination);
     o.start(); o.stop(ac.currentTime + dur + 0.02);
   }
-  /** An English voice stored on the device if there is one; otherwise the browser's default. */
-  function voice() {
-    const en = synth.getVoices().filter((v) => /^en\b/i.test(v.lang) && v.localService);
-    return en.find((v) => v.default) || en.find((v) => /^en[-_]US/i.test(v.lang)) || en[0] || null;
-  }
   function finish(item) {
     if (current !== item) return;
     clearTimeout(item.timer);
     current = null;
     if (next) { const t = next; next = ""; speak(t); }
   }
-  function speak(text, attempt = 0) {
-    const item = current = { timer: 0, started: false, u: new SpeechSynthesisUtterance(text) };
-    const u = item.u, v = voice();
-    if (v) u.voice = v;
-    u.lang = v ? v.lang : "en-US"; u.rate = 1.08; u.volume = 1;
-    u.onstart = () => {
-      if (current !== item) return;
-      item.started = true; failed = false; note(false);
-      clearTimeout(item.timer);
-      item.timer = setTimeout(() => finish(item), 2500 + 120 * text.length);   // in case "end" never arrives
-    };
-    const ended = (e) => {
-      if (current !== item) return;
-      const why = e && e.error;
-      if (item.started || why === "interrupted" || why === "canceled") return finish(item);   // done, or cut off on purpose
-      if (why === "not-allowed") { failed = true; note(true); return finish(item); }            // blocked: retrying won't help
-      retry();
-    };
-    const retry = () => {
+  function cut() {
+    if (!current) return;
+    const item = current; current = null;
+    clearTimeout(item.timer);
+    if (item.stop) item.stop();
+  }
+  function speak(text) {
+    const key = clipFor(text);
+    if (clips && ac && key) playClip(text, key); else speakSynth(text);
+  }
+  function playClip(text, key, tries = 0) {
+    const item = current = { text, timer: 0, stop: null };
+    const [at, len] = VOICE[key];
+    const play = () => {
       if (current !== item) return;
       clearTimeout(item.timer);
-      synth.cancel();
-      if (attempt < 1) { item.timer = setTimeout(() => { if (current === item) speak(text, attempt + 1); }, 250); return; }
-      failed = true; note(true);
-      finish(item);
+      const s = ac.createBufferSource(), ctx = ac, from = ac.currentTime;
+      s.buffer = clips; s.connect(ac.destination);
+      s.start(0, at, len);
+      item.stop = () => { try { s.stop(); } catch (e) {} };
+      item.timer = setTimeout(() => {
+        // an iPhone can call the audio "running" while it stands still: open a new output and say it once more
+        if (current === item && ctx.currentTime - from < 0.05 && tries < 1) {
+          item.stop(); try { ctx.close(); } catch (e) {}
+          open(); wake();
+          if (ac) return playClip(text, key, tries + 1);
+        }
+        note(ctx.currentTime - from < 0.05);
+        finish(item);
+      }, len * 1000 + 40);
     };
-    u.onend = ended; u.onerror = ended;
-    item.timer = setTimeout(retry, 3000);
+    if (ac.state === "running") return play();
+    // the camera, a call or a screen lock paused the audio: wake it, then say the word
+    item.timer = setTimeout(() => { note(true); finish(item); }, 1200);
+    wake().then(() => { if (ac && ac.state === "running") play(); });
+  }
+  /** Fallback. Never cuts a phrase off: the engine finishes, then says the newest one. */
+  function speakSynth(text) {
+    if (!canSpeak) { note(true); return; }
+    const u = new SpeechSynthesisUtterance(text), item = current = { text, u, synth: true, timer: 0, stop: () => synth.cancel() };
+    u.lang = "en-US"; u.rate = 1.1;
+    u.onstart = () => { item.started = true; note(false); };
+    u.onend = () => finish(item);
+    u.onerror = () => { if (current === item && !item.started) note(true); finish(item); };
+    item.timer = setTimeout(() => { if (!item.started) { note(true); synth.cancel(); } finish(item); }, 3000 + 90 * text.length);
     if (synth.paused) synth.resume();
     synth.speak(u);
   }
-  /** Speak a cue. By default it is skipped while another is being spoken, or if it was just said.
-   *  interrupt: cut off the current phrase. queue: say it right after the current phrase. force: ignore the repeat limits. */
-  function say(text, { force = false, interrupt = force, queue = false, gap = 1600, repeat = 5000, minGap = 0 } = {}) {
+  /** Speak a phrase. force: say it now, cutting off the current one. queue: say it after the current one.
+   *  Otherwise it is skipped if the same phrase was said less than `repeat` ms ago. */
+  function say(text, { force = false, queue = false, repeat = 5000 } = {}) {
     const now = performance.now();
-    if (!force && interrupt && now - lastAt < minGap) return;
     if (!force && !queue && text === last && now - lastAt < repeat) return;
-    if (!force && !queue && !interrupt && (current || now - lastAt < gap)) return;
     last = text; lastAt = now;
     if (DEV) (window.__cueLog = window.__cueLog || []).push(Math.round(now) + " " + text);
-    if (!on || !canSpeak) { if (on) note(true); return; }
-    if (current && queue) { next = text; return; }
+    if (!on) return;
+    if (current && (queue || current.synth)) { next = text; return; }
     next = "";
-    if (!current) { speak(text); return; }
-    clearTimeout(current.timer);
-    synth.cancel();
-    const item = current = { timer: 0 };
-    item.timer = setTimeout(() => { if (current === item) speak(text); }, 120);
+    cut();
+    speak(text);
   }
   function loop() {
     if (!beepGap) { beepTimer = null; return; }
-    if (!(current && current.started)) tone(beepHz);
+    if (!current) tone(beepHz);
     beepTimer = setTimeout(loop, beepGap);
   }
   /** Parking-sensor beeps: gap in ms (0 = silent), pitch in Hz. */
   function beep(gap, hz) { beepGap = gap; beepHz = hz; if (gap && !beepTimer) loop(); }
   function stop() {
     beepGap = 0; clearTimeout(beepTimer); beepTimer = null;
-    if (current) clearTimeout(current.timer);
-    current = null; next = ""; last = "";
-    if (canSpeak) synth.cancel();
+    next = ""; last = "";
+    cut();
   }
   function shutter() {
     tone(1500, 0.035, 0.25, "square"); setTimeout(() => tone(1000, 0.07, 0.2, "square"), 45);
     if (navigator.vibrate) navigator.vibrate([50, 40, 50]);
   }
-  if (canSpeak) synth.getVoices();                     // starts loading the voice list
+  load();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
   document.addEventListener("pointerup", wake, { passive: true });
-  return { unlock, say, beep, stop, shutter, tone, wake, get failed() { return failed; },
+  return { unlock, say, beep, stop, shutter, tone, wake,
+    /** True while a direction is being spoken: the screen waits for it, so the two never disagree. */
+    get busy() { return on && !!current && !/^(Opening|Voice|Self|Helper)/.test(current.text); },
     get on() { return on; }, set on(v) { on = v; if (!v) { stop(); note(false); } } };
 })();
 
@@ -274,6 +326,7 @@ async function startCamera() {
   $("camWrap").hidden = false;
   $("editBox").hidden = true;
   $("gateCard").hidden = true;
+  $("camWrap").scrollIntoView({ behavior: "smooth", block: "start" });    // bring the picture and the direction word into view
   const track = stream.getVideoTracks()[0];
   const caps = track.getCapabilities ? track.getCapabilities() : {};
   live.torchCap = !!caps.torch;
@@ -310,7 +363,7 @@ function watchdog() {
   if (v.currentTime !== live.videoTime) { live.videoTime = v.currentTime; live.lastFrameAt = now; }
   const quiet = now - live.lastFrameAt;
   live.paused = quiet > 1500;
-  if (live.paused) setCue({ k: "paused", text: "Camera paused. Tap to resume" });
+  if (live.paused) { setCue({ k: "paused", text: "Camera paused. Tap to resume" }); Sound.say("Camera paused. Tap to resume"); }
   if (quiet > 4000 && live.restarts < 2) { live.restarts++; startCamera(); }
 }
 $("btnCamera").onclick = () => { setCue({ k: "start", text: "Opening the camera" }); Sound.unlock("Opening the camera"); live.lastSrc = "camera"; live.restarts = 0; startCamera(); prefetchModel(); };
@@ -370,7 +423,7 @@ function cueFor(q) {
   // One short word per instruction. The screen shows exactly what the voice says. Directions are for moving the phone.
   if (q.mean < 45) return { k: "dark", lvl: 0, text: "Too dark" };
   if (q.mean > 228) return { k: "bright", lvl: 1, text: "Too bright" };
-  if (!q.found && q.tooClose) return { k: "back", lvl: 1, text: "Farther" };
+  if (!q.found && q.tooClose) return { k: "back", lvl: 1, text: "Back" };
   if (!q.found) return { k: "noeye", lvl: 0, text: "Find the eye" };
   const ratio = q.r / LIVE_R, dx = q.x - 0.5, dy = q.y - 0.5;
   const prog = Math.max(0, 1 - Math.abs(Math.log(ratio)) * 1.2) * Math.max(0, 1 - Math.hypot(dx, dy) * 3);
@@ -390,7 +443,7 @@ function cueFor(q) {
   };
   if (off > 0.25) return side();                          // far off centre: centre first, or the eye leaves the picture
   if (ratio < 0.72) return { k: "closer", lvl: ratio < 0.42 ? 1 : 2, prog, text: "Closer" };
-  if (ratio > 1.9) return { k: "back", lvl: 2, prog, text: "Farther" };
+  if (ratio > 1.9) return { k: "back", lvl: 2, prog, text: "Back" };
   if (off > lim) return side();
   if (q.focus < FOCUS_MIN_LIVE) return { k: "focus", lvl: 3, prog, text: "Hold still", good: q.focus >= FOCUS_BLOCK };
   if (q.glare > 0.14) return { k: "glare", lvl: 3, prog, text: "Tilt the phone" };
@@ -408,14 +461,14 @@ function unstick(cue, now) {
   if (cue.k === "focus") { live.focusSince = live.focusSince || now; if (cue.good && now - live.focusSince > 2500) return { k: "good", lvl: 4, prog: 1, text: "Hold still" }; }
   else live.focusSince = 0;
   // no eye for 4 s: moving back is what usually brings it into view
-  if (cue.k === "noeye") { live.noEyeSince2 = live.noEyeSince2 || now; if (now - live.noEyeSince2 > 4000) return { k: "stuck", lvl: 0, text: "Farther, then find the eye" }; }
+  if (cue.k === "noeye") { live.noEyeSince2 = live.noEyeSince2 || now; if (now - live.noEyeSince2 > 4000) return { k: "stuck", lvl: 0, text: "Move back, then find the eye" }; }
   else live.noEyeSince2 = 0;
   if (!/^(move-|far|closer|back)/.test(cue.k)) { live.guideSince = 0; return cue; }
   live.guideSince = live.guideSince || now;
   const t = now - live.guideSince;
   if (t < STUCK_MS) return cue;
   if (t > STUCK_MS + STUCK_SHOW_MS) live.guideSince = 0;
-  return { k: "stuck", lvl: 0, text: "Farther, then find the eye" };
+  return { k: "stuck", lvl: 0, text: "Move back, then find the eye" };
 }
 
 function nextFrame() {
@@ -463,7 +516,7 @@ function onReading(raw, sess) {
     if (p && now - live.seenAt < 300 && Math.hypot(q.x - p.x, q.y - p.y) < 0.12) {
       q = { ...q, x: 0.5 * p.x + 0.5 * q.x, y: 0.5 * p.y + 0.5 * q.y, r: 0.5 * p.r + 0.5 * q.r };
     }
-    // size: median of the last 5 readings, so one misreading (pupil instead of iris) doesn't flip Closer/Farther
+    // size: median of the last 5 readings, so one misreading (pupil instead of iris) doesn't flip Closer/Back
     live.rHist = (live.seen && now - live.seenAt < 400 ? live.rHist || [] : []).concat(q.r).slice(-5);
     q = { ...q, r: [...live.rHist].sort((a, b) => a - b)[live.rHist.length >> 1] };
     live.seen = q; live.seenAt = now;
@@ -495,14 +548,16 @@ function onReading(raw, sess) {
     cue = live.recent.reduce((a, c) => (n[c.k] > n[a.k] ? c : a));
     if (cue.k === "good") return;                                  // only capture on a clear, steady reading
   }
-  live.committedAt = now;
   if (cue.k === "good") {
     // the photo is taken with the flash on: switch it on if it isn't, and allow ~0.35 s for the camera to adjust
     if (live.torchCap && !live.torch && !live.torchManual) setTorch(true);
     if (flashReady && live.best) return captureBest();
   }
+  // let the word being spoken finish (under a second); then the screen and the voice change together
+  if (Sound.busy && cue.text !== $("cueText").textContent) return;
+  live.committedAt = now;
   setCue(cue);
-  Sound.say(cue.text, { interrupt: true, repeat: 2500 });          // same word again every 2.5 s while it still applies
+  Sound.say(cue.text, { repeat: 1600 });                           // same word again every 1.6 s while it still applies
   Sound.beep([0, 900, 520, 260, 110][cue.lvl], [0, 440, 560, 720, 940][cue.lvl]);
   torchFor(cue, q, now);
   $("meterFill").style.width = Math.round(100 * 0.9 * (cue.prog || 0)) + "%";
@@ -765,7 +820,7 @@ function showGate(problems) {
 }
 $("btnGateRetake").onclick = () => {
   $("gateCard").hidden = true;
-  if (live.lastSrc === "camera") { Sound.unlock("Opening the camera."); startCamera(); $("capture").scrollIntoView({ behavior: "smooth" }); }
+  if (live.lastSrc === "camera") { Sound.unlock("Opening the camera."); startCamera(); }
   else $("file").click();
 };
 $("btnGateAnyway").onclick = () => { $("gateCard").hidden = true; runModel(pendingWarns.concat(["Analysed despite a failed photo check. Treat this result with extra caution."])); };
