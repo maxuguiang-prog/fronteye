@@ -12,6 +12,9 @@ a { color: var(--teal); }
 .top { position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center;
   padding: 12px 18px; background: var(--teal-d); color: #fff; }
 .top nav a { color: #cfe9e6; margin-left: 16px; text-decoration: none; font-size: 14px; }
+.top nav { display: flex; align-items: center; }
+.top nav form { margin: 0; }
+.signout { background: none; color: #cfe9e6; font-size: 14px; padding: 4px 0; margin-left: 16px; border-radius: 4px; }
 .brand { font-weight: 700; letter-spacing: .3px; display: flex; align-items: center; gap: 8px; }
 .logo { width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle at 50% 50%, #0f3b3a 0 22%, #7fd3c8 23% 48%, #fff 49% 100%); box-shadow: 0 0 0 2px #7fd3c8; }
 main { max-width: 680px; margin: 0 auto; padding: 0 14px 40px; }

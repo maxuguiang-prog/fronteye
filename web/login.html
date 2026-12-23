@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f3b3a">
+<title>Sign in · FrontEye</title>
+<link rel="stylesheet" href="/login.css?v=1">
+</head>
+<body>
+<main>
+  <div class="panel">
+    <span class="logo" aria-hidden="true"></span>
+    <h1>Sign in to FrontEye</h1>
+    <p class="sub">Front-of-eye screening, on your phone</p>
+    <form method="post" action="/login">
+      <input type="text" name="username" value="FrontEye" autocomplete="username" hidden>
+      <div class="row"><label for="password">Enter password</label><button type="button" id="show" aria-pressed="false" hidden>Show</button></div>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required aria-describedby="error">
+      <p id="error" class="error" role="alert"></p>
+      <button class="go">Sign in <span aria-hidden="true">→</span></button>
+    </form>
+    <p class="note">Eye photos are checked on your device and never uploaded.</p>
+    <p class="note small">Research prototype. Not a diagnosis.</p>
+  </div>
+</main>
+<div class="art" aria-hidden="true"><img src="/login-art.svg" alt=""></div>
+<script src="/login.js?v=1"></script>
+</body>
+</html>

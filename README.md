@@ -88,13 +88,13 @@ Live at https://fronteye.pages.dev. The site is static: the model runs in the vi
   - The self-signed certificate from `serve_https.py` is for testing on your own Wi-Fi only. It is git-ignored and never deployed.
 - **Edge filter (WAF-style):** `functions/_middleware.js` is a Pages Function that runs in front of every request. It:
   - allows only the site's own hostnames (421 for anything else)
-  - allows only GET and HEAD (405 otherwise) and rejects request bodies
+  - allows only GET and HEAD (405 otherwise) and rejects request bodies, except the small sign-in and sign-out forms
   - caps path and query length (400 or 414)
   - allows only a strict character set in paths and query parameters, so `<script>`, quotes, NUL and encoded slashes all get a 400
   - returns 404 for scanner paths: dotfiles, `.git`, `.env`, `wp-admin`, `*.php`, `_headers`, `/functions`
 
   Cloudflare's *managed* WAF, rate limiting and bot rules need a custom domain on a Cloudflare zone, which pages.dev can't be.
-- **Optional password gate:** in Cloudflare, go to Pages, then fronteye, then Settings, then **Variables and Secrets**, and add a **Secret** named `GATE_PASSWORD_SHA256`. Its value is the SHA-256 hex of your chosen password. After the next deploy, every page asks for a username (anything) and that password. This uses HTTP Basic auth over HTTPS, with a constant-time compare, and pages are marked `no-store` so shared caches don't keep them. A malformed secret blocks the site (503) rather than opening it. To get the hash in PowerShell:
+- **Password gate with a sign-in page:** in Cloudflare, go to Pages, then fronteye, then Settings, then **Variables and Secrets**, and add a **Secret** named `GATE_PASSWORD_SHA256`. Its value is the SHA-256 hex of your chosen password. After the next deploy, visitors get `web/login.html`. The password is checked in the edge filter with a constant-time compare, and a signed, HttpOnly, Secure cookie keeps them signed in for 12 hours. Changing the password signs everyone out. Without a valid cookie every file except the sign-in page's own is refused. A malformed secret blocks the site (503) rather than opening it, and preview copies (`*.fronteye.pages.dev`) stay closed unless the secret is also set for Preview. To get the hash in PowerShell:
   ```
   $p = Read-Host -AsSecureString; $b = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($p)); -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($b)) | % { $_.ToString('x2') })
   ```
@@ -113,12 +113,12 @@ Live at https://fronteye.pages.dev. The site is static: the model runs in the vi
   - The CSP enforces **Trusted Types** (`require-trusted-types-for 'script'`), so the browser itself blocks any other `innerHTML`, `eval` or script injection. The two console messages saying *"requires 'TrustedScript' assignment"* come from ONNX Runtime's bundled protobuf library probing for Node.js with `eval`. Blocking that probe is expected, and the model still runs.
   - The model settings, report and model output are validated: fixed label set, numeric ranges, finite numbers. Probabilities are clamped to 0–1, and JSON responses are size-capped and must be same-site.
 - **Security headers** come from `web/_headers`:
-  - a strict Content-Security-Policy: only this site plus the pinned ONNX Runtime 1.20.1 path on jsDelivr; no inline scripts or styles; no framing; Trusted Types
+  - a strict Content-Security-Policy: only this site (no outside servers); no inline scripts or styles; no framing; Trusted Types
   - HSTS, nosniff, `Referrer-Policy: no-referrer`
   - `Permissions-Policy`: camera only, no microphone or location
   - `noindex`, so search engines don't list it
   - **CORS:** Cloudflare's default `Access-Control-Allow-Origin: *` is removed (`! Access-Control-Allow-Origin`), so other websites can't fetch the model or data.
-- **ONNX Runtime** loads from jsDelivr with a Subresource Integrity hash, so the browser refuses a changed copy.
+- **ONNX Runtime** 1.20.1 (MIT licence) is served from `web/ort/`, copied unchanged from the npm package `onnxruntime-web`. No outside code runs on the page.
 - **Debug features** are off in production. The `?demo=` fake camera and the voice-cue log only work on `localhost`.
 - **Uploads:** only JPEG, PNG, WebP and HEIC, up to 30 MB. Photos over 4096 px are scaled down. Nothing is uploaded anywhere; the photo stays in the browser.
 - **Not in the repo** (see `.gitignore`): the SLID dataset and every derived image, training checkpoints, the certificates, and local tool settings.
@@ -146,5 +146,4 @@ python serve_https.py
 Troubleshooting:
 - If the page never loads, the network may stop devices from reaching each other. Guest, school and office Wi-Fi often do this. A phone hotspot or your home Wi-Fi usually works.
 - If your computer's IP address changes, run `python serve_https.py --new-cert`.
-- The page still downloads ONNX Runtime from the jsDelivr CDN, so the phone needs internet access.
 - Keep `certs/key.pem` private, and don't put it online.

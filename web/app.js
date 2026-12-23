@@ -96,21 +96,25 @@ const view = { zoom: 1, ox: 0, oy: 0 };
 const DEV = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
 /* ---------------- model ---------------- */
-/** The model file, downloaded once and kept in memory. Behind the password gate the browser may not cache it, so a
- *  download that isn't kept would have to be repeated after the photo. */
-function modelBytes() {
-  modelBytes.pending = modelBytes.pending || fetch("model/model.onnx", { credentials: "same-origin" })
-    .then((r) => { if (!r.ok) throw new Error("model: HTTP " + r.status); return r.arrayBuffer(); })
-    .catch((e) => { modelBytes.pending = null; throw e; });
-  return modelBytes.pending;
+/** The model and the engine that runs it, each downloaded once, while the camera is open, and kept in memory until used. */
+const MODEL_FILE = "model/model.onnx", ENGINE_FILE = "ort/ort-wasm-simd-threaded.wasm";
+const downloads = new Map();
+function fileBytes(path) {
+  if (!downloads.has(path)) {
+    downloads.set(path, fetch(path, { credentials: "same-origin" })
+      .then((r) => { if (!r.ok) throw new Error(path + ": HTTP " + r.status); return r.arrayBuffer(); })
+      .catch((e) => { downloads.delete(path); throw e; }));
+  }
+  return downloads.get(path);
 }
 async function loadModel() {
   if (session) return;
   if (!meta) meta = validateMeta(await fetchJSON("model/model_meta.json"));
   ort.env.wasm.wasmPaths = new URL("ort/", document.baseURI).href;
   ort.env.wasm.numThreads = 1;
-  session = await ort.InferenceSession.create(new Uint8Array(await modelBytes()), { executionProviders: ["wasm"] });
-  modelBytes.pending = null;
+  ort.env.wasm.wasmBinary = await fileBytes(ENGINE_FILE);
+  session = await ort.InferenceSession.create(new Uint8Array(await fileBytes(MODEL_FILE)), { executionProviders: ["wasm"] });
+  downloads.clear();
 }
 
 /* ---------------- sound: recorded words + beeps ---------------- */
@@ -384,7 +388,7 @@ $("cameraBox").addEventListener("click", (e) => { if (e.target.closest("button")
 /** Download the model while the camera runs, but build it only after the photo: building it blocks the page for a second or two. */
 function prefetchModel() {
   if (session) return;
-  modelBytes().catch(() => {});                  // a failed download is tried again after the photo
+  for (const f of [MODEL_FILE, ENGINE_FILE]) fileBytes(f).catch(() => {});                  // a failed download is tried again after the photo
   if (!meta) fetchJSON("model/model_meta.json").then((m) => { meta = meta || validateMeta(m); }).catch(() => {});
 }
 

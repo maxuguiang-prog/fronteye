@@ -4,11 +4,13 @@
  * Cloudflare's managed WAF needs a custom domain on a Cloudflare zone. Until there is one, this middleware does the
  * WAF-style work the site needs. The site is static and only ever needs GET/HEAD of a few known paths.
  *   1. Host allow-list: only the production and preview hostnames (plus ALLOWED_HOSTS).
- *   2. Method allow-list: GET and HEAD only.
+ *   2. Method allow-list: GET and HEAD only, plus POST to /login and /logout.
  *   3. Path and query validation: length caps, a strict character set, no traversal or encoded tricks,
  *      and known scanner/exploit paths (.env, .git, wp-admin, *.php, …) get a 404.
- *   4. Optional password gate (HTTP Basic auth over HTTPS), switched on by setting the GATE_PASSWORD_SHA256 secret
- *      in Cloudflare: Pages project > Settings > Variables and Secrets. The value is the SHA-256 hex of the password.
+ *   4. Optional password gate with a sign-in page (web/login.html), switched on by setting the GATE_PASSWORD_SHA256
+ *      secret in Cloudflare: Pages project > Settings > Variables and Secrets. The value is the SHA-256 hex of the
+ *      password. Signing in sets a signed cookie that lasts 12 hours; changing the password ends every session.
+ *      Preview copies of the site (*.fronteye.pages.dev) stay closed unless the secret is also set for Preview.
  *
  * Every response this filter makes itself carries the same security headers as the static site.
  */
@@ -55,6 +57,38 @@ async function sha256Hex(text) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const COOKIE = "__Host-fronteye";                    // __Host-: this exact site only, HTTPS only
+const SESSION_S = 12 * 3600, MAX_FORM = 1024;
+const OPEN_PATHS = ["/login", "/login.html", "/login.css", "/login.js", "/login-art.svg"];   // what the sign-in page needs
+
+/** Signature of a session's end time. The key comes from the password hash, so a new password ends every session. */
+async function sign(expires, secret) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("fronteye-session:" + secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(String(expires)));
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function signedIn(request, secret) {
+  const m = new RegExp("(?:^|;\\s*)" + COOKIE + "=(\\d{10})\\.([0-9a-f]{64})(?:;|$)").exec(request.headers.get("cookie") || "");
+  return !!m && Number(m[1]) > Date.now() / 1000 && safeEqual(await sign(m[1], secret), m[2]);
+}
+function redirect(to, extra = {}) {
+  return new Response(null, { status: 303, headers: { Location: to, ...SECURITY_HEADERS, ...extra } });
+}
+const cookie = (value, age) => ({ "Set-Cookie": `${COOKIE}=${value}; Path=/; Max-Age=${age}; Secure; HttpOnly; SameSite=Lax` });
+/** Forms may only be sent from this site's own pages. */
+function sameSite(request, url) {
+  const site = request.headers.get("sec-fetch-site");
+  if (site) return site === "same-origin";
+  const origin = request.headers.get("origin");
+  return !origin || origin === url.origin;
+}
+async function readPassword(request) {
+  if (!/^application\/x-www-form-urlencoded\b/i.test(request.headers.get("content-type") || "")) return null;
+  const text = await request.text();
+  return text.length > MAX_FORM ? null : new URLSearchParams(text).get("password");
+}
+
 /** Returns a Response to send instead of the site, or null if the request may continue. Exported for tests. */
 export async function check(request, env = {}) {
   const url = new URL(request.url);
@@ -67,11 +101,12 @@ export async function check(request, env = {}) {
   }
 
   // 2. Method
-  if (request.method !== "GET" && request.method !== "HEAD") {
+  const form = request.method === "POST" && (url.pathname === "/login" || url.pathname === "/logout");
+  if (request.method !== "GET" && request.method !== "HEAD" && !form) {
     return deny(405, "Method not allowed", { Allow: "GET, HEAD" });
   }
   const len = request.headers.get("content-length");
-  if (len && len !== "0") return deny(400, "Bad request");
+  if (form ? Number(len) > MAX_FORM || !sameSite(request, url) : len && len !== "0") return deny(400, "Bad request");
 
   // 3. Path and query
   let path;
@@ -88,17 +123,24 @@ export async function check(request, env = {}) {
 
   // 4. Optional password gate
   const want = String(env.GATE_PASSWORD_SHA256 || "").trim().toLowerCase();
-  if (want) {
-    if (!/^[0-9a-f]{64}$/.test(want)) return deny(503, "Access gate is misconfigured");   // fail closed
-    const challenge = { "WWW-Authenticate": 'Basic realm="FrontEye", charset="UTF-8"' };
-    const auth = request.headers.get("authorization") || "";
-    const m = /^Basic ([A-Za-z0-9+/=]{1,512})$/.exec(auth);
-    if (!m) return deny(401, "Sign in required", challenge);
-    let decoded;
-    try { decoded = atob(m[1]); } catch { return deny(401, "Sign in required", challenge); }
-    const pass = decoded.slice(decoded.indexOf(":") + 1);
-    if (!safeEqual(await sha256Hex(pass), want)) return deny(401, "Sign in required", challenge);
+  if (!want) {
+    if (host.endsWith(PREVIEW_SUFFIX)) return deny(503, "This preview is closed: no password is set for it");
+    return form || OPEN_PATHS.includes(path) ? redirect("/") : null;
   }
+  if (!/^[0-9a-f]{64}$/.test(want)) return deny(503, "Access gate is misconfigured");   // fail closed
+  if (form) {
+    if (path === "/logout") return redirect("/login", cookie("", 0));
+    const pass = await readPassword(request);
+    if (pass === null || !safeEqual(await sha256Hex(pass), want)) {
+      await new Promise((r) => setTimeout(r, 700));                                     // slows down guessing
+      return redirect("/login?error=1");
+    }
+    const expires = Math.floor(Date.now() / 1000) + SESSION_S;
+    return redirect("/", cookie(`${expires}.${await sign(expires, want)}`, SESSION_S));
+  }
+  const ok = await signedIn(request, want);
+  if (OPEN_PATHS.includes(path)) return ok && /^\/login(\.html)?$/.test(path) ? redirect("/") : null;
+  if (!ok) return path === "/" || path === "/index.html" ? redirect("/login") : deny(401, "Sign in required");
   return null;
 }
 
@@ -106,10 +148,12 @@ export async function onRequest(context) {
   const blocked = await check(context.request, context.env);
   if (blocked) return blocked;
   const res = await context.next();
-  // A password-protected page must never be stored by shared caches.
+  // A password-protected page must never be stored by shared caches. The phone itself may keep the large files (model,
+  // AI engine, voice), but has to ask each time whether they are still current, which also checks the sign-in.
   if (context.env && context.env.GATE_PASSWORD_SHA256) {
     const out = new Response(res.body, res);
-    out.headers.set("Cache-Control", "private, no-store");
+    out.headers.set("Cache-Control",
+      /^\/(model|ort|voice)\//.test(new URL(context.request.url).pathname) ? "private, no-cache" : "private, no-store");
     return out;
   }
   return res;
