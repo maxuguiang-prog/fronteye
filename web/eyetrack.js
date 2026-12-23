@@ -240,7 +240,7 @@ const EyeTrack = (() => {
   // Eye scorer: a small neural network (23 inputs, 20 hidden units). Weights come from train/eye_scorer.py.
   // On held-out photos at P_EYE: the cornea found in the right place in 84% of frames, 0.7% of finger/object frames accepted.
   const SCORER = {"mu":[0.28904,0.2123,0.53597,0.30764,0.32367,0.65206,0.68427,0.56364,0.09113,0.65898,0.41617,0.02946,0.20241,0.42901,0.43823,0.4807,0.86134,0.25153,-0.02331,0.17762,0.18757,0.13204,-0.02744],"sd":[0.25066,0.17874,0.20431,0.17636,0.16141,0.24619,0.25094,0.37703,0.22093,0.34235,0.27212,0.09117,0.10388,0.42375,0.16546,0.17694,0.21529,0.17936,0.13531,0.21675,0.19981,0.10922,0.12302],"w1":[[1.09949,0.45704,0.09065,0.75226,-0.11998,0.13402,0.01457,1.6048,0.49551,-0.34746,0.22102,0.89108,1.55671,0.43136,-0.41295,-0.12839,-0.1804,-0.18486,0.11634,0.36401,-0.4482,-0.90743,-0.04984],[-0.15533,-0.26679,-0.44544,-0.47141,-0.1482,-0.14235,-0.32256,0.39151,-0.13804,-0.58041,0.09097,0.19989,1.58226,0.35449,0.91693,-0.93951,-0.58406,-0.40584,-0.14743,-0.49674,0.745,0.47749,1.39424],[0.48933,0.10781,0.14896,0.13955,-0.21427,-0.41508,0.26539,-0.05459,-0.10387,-0.1725,0.09147,1.4963,-0.93588,-0.70192,0.0244,-0.67252,0.2565,0.03486,0.08416,0.55516,-0.33475,-1.1825,0.65225],[0.35965,0.46052,0.00866,0.47508,-0.0604,-0.35987,0.15252,-0.25513,-0.79985,0.83389,-1.11077,0.36603,0.4321,-0.86817,-0.31302,0.17465,-0.36469,-0.36229,0.76105,0.33546,1.08678,-1.0616,-0.10481],[0.33456,-0.0272,0.48111,-0.82314,0.41108,-0.2512,-0.4651,1.41123,0.06802,0.60231,-0.09512,0.69964,1.18987,0.43287,-0.87904,0.60157,-0.17946,0.12465,-0.54616,0.66871,-0.23623,-0.36213,-0.36352],[0.17752,-0.16123,0.05862,-2.08153,0.15136,-0.09577,-0.1551,-0.73707,-0.05273,-0.04516,-0.86505,1.16297,-0.30441,-0.32454,0.62255,0.31215,-0.44651,0.25082,-0.34573,1.12966,0.55002,1.09628,0.82518],[-1.65914,0.61652,0.45935,0.43521,0.07337,0.04805,-0.30258,0.18977,-0.00997,0.48426,-1.47651,-0.47843,-0.52387,-0.14741,0.60202,-0.87632,0.46839,-0.31585,0.13688,-0.5123,-0.16402,1.01903,1.16167],[0.43427,1.10334,-0.11969,-0.56945,-1.11149,-0.11841,-0.53737,0.36361,0.62795,0.00397,0.44528,0.20145,-0.05069,0.60006,0.66906,-0.82283,-0.43655,-0.49595,0.38186,-0.90994,0.2582,-0.45048,2.00248],[0.51549,0.09739,0.17836,0.28124,0.26428,-0.24841,0.638,0.01764,-0.09324,-0.71706,-0.2828,1.85508,0.23811,0.27869,0.46811,0.27473,0.45278,-0.10407,0.04215,-0.05718,0.2315,-0.44635,0.02976],[-0.5581,-0.67678,0.26609,-0.38298,1.34589,0.39001,0.18096,-0.24798,-0.07325,0.2051,0.81969,0.51392,-0.18396,-0.80647,0.40454,0.2039,-0.04117,0.56194,-0.16669,0.71446,0.16688,-0.91533,1.08661],[-0.09484,0.83291,0.43613,-0.42193,-0.55902,-0.09602,-0.04523,-1.2364,0.21516,-0.12067,0.18062,-0.57929,0.3074,1.81096,-0.15935,0.1958,0.3996,0.95755,0.0518,-0.15256,-0.85284,-0.37915,-0.25883],[1.09312,-1.05527,0.1083,0.0893,1.49248,0.24643,-0.18555,0.23831,-0.71707,-0.06944,-0.88601,0.15679,0.51525,0.21554,0.59803,-0.61197,0.25471,-0.82661,0.27702,0.16112,-0.61852,0.09037,0.27146],[0.21333,0.10811,0.37495,0.37228,-0.19893,0.88307,-0.18274,0.28819,-0.02211,0.36048,-0.49049,-0.3904,0.66608,0.0392,0.28787,0.23643,0.24071,-0.7082,0.58199,1.31196,-0.71754,0.95063,-0.91334],[0.09384,-1.30518,-0.5868,0.23115,0.71545,0.22801,-0.02009,0.87071,-0.54908,0.23304,-1.29648,-0.32327,-0.41836,0.57635,0.46404,-0.91683,0.75707,-0.45238,0.75904,0.96035,-0.10685,0.98407,0.18514],[0.3496,-0.23532,0.12669,0.76768,0.24826,0.55644,0.42324,0.45681,-0.18444,0.01609,-1.45357,1.63026,-0.53628,-0.25409,0.12367,0.26367,-0.20948,-0.70016,-0.20258,-0.32658,-0.24415,-2.22944,0.6844],[-1.80847,-0.18436,0.13017,-1.05117,0.4788,-0.23462,-0.05728,0.17575,0.43901,-1.10031,-0.19411,-0.10312,-2.83546,0.46357,0.84922,0.53626,-0.82198,0.00941,0.33922,-0.3025,0.08437,-0.36133,-0.38932],[-2.13652,0.24738,0.47407,0.56566,0.33582,0.09408,-0.25667,-0.34106,-0.25677,-0.00207,-1.24198,-0.57227,1.15359,-0.20124,-0.30098,0.07953,0.24098,-0.40257,0.05464,-0.26533,-0.05099,0.89862,0.22137],[-0.69995,0.44916,-0.38278,-1.15504,-1.03707,0.48054,0.12352,-0.29213,0.24431,-0.06188,0.14823,1.21966,0.59886,0.06862,-0.20702,-0.13206,0.28281,-0.5206,0.51945,-0.60345,-0.00307,-0.77812,-0.23675],[0.79447,0.15732,0.1774,-0.29199,0.49573,-0.27346,0.12615,-0.41265,0.09926,0.26341,0.62612,-0.50192,1.06356,-0.02423,0.72235,-0.07718,-0.00148,0.05096,-0.51507,-0.45701,0.32439,-0.86845,1.71612],[0.13495,-0.45144,-0.69522,-0.62238,-0.53587,0.20748,0.22403,-0.66796,-0.29966,-0.26642,-0.38509,0.3088,0.44129,0.5481,0.48963,-0.42276,-0.30252,0.04997,-0.21631,-0.92374,0.806,0.10764,1.58043]],"b1":[-0.65806,-1.56833,-0.15399,-0.11055,-0.2519,-2.00521,0.02185,1.30674,1.41337,0.99776,-1.26259,1.14249,0.85583,-1.06832,-1.687,-0.28712,0.08868,0.15612,0.22958,0.87798],"w2":[-2.89057,-2.8584,-2.22617,-2.28285,-2.72865,3.10328,-3.09802,2.85447,2.10693,-2.17955,-3.23287,2.32068,2.29792,-3.16876,-3.80147,-4.35549,-2.58596,-1.80551,-2.51567,1.77644],"b2":0.16709};
-  const P_EYE = 0.7, P_DOUBT = 0.3;
+  const P_EYE = 0.7, P_DOUBT = 0.3, P_AWAY = 0.98;
   function scoreEye(f) {
     if (!SCORER.w1) return 0;
     const z = f.map((v, i) => (v - SCORER.mu[i]) / SCORER.sd[i]);
@@ -305,9 +305,41 @@ const EyeTrack = (() => {
     return sharpness(0.5, 0.5, 0.42);
   }
 
+  /** Search one sub-square (centre cx, cy and size k as fractions of the picture); the answer is in picture fractions. */
+  function look(src, sx, sy, side, cx, cy, k, lenient) {
+    const s = side * k, x0 = sx + cx * side - s / 2, y0 = sy + cy * side - s / 2;
+    load(src, x0, y0, s);
+    const e = detect(lenient);
+    if (e.x === undefined) return { d: e, gl: 0 };
+    return { d: { ...e, tooClose: false, x: (x0 - sx + e.x * s) / side, y: (y0 - sy + e.y * s) / side, r: e.r * s / side, small: true },
+             gl: glare(e.x, e.y, 0.8 * e.r) };
+  }
+  /** Live camera, nothing found in the whole picture: an eye that is small or off to one side needs a closer look.
+   *  Two looks per frame keep it fast. The first goes back to where an eye (or a likely one) was last noticed; the
+   *  others work through the picture over a few frames. */
+  const TILES = [[0.5, 0.5, 0.45], [0.5, 0.5, 0.25], [0.35, 0.4, 0.45], [0.65, 0.6, 0.45], [0.5, 0.5, 0.45], [0.65, 0.4, 0.45], [0.35, 0.6, 0.45]];
+  let hint = null, turn = 0;
+  function resetSearch() { hint = null; turn = 0; }
+  function searchLive(src, sx, sy, side, whole) {
+    let best = whole;
+    for (let n = 0; n < 2; n++) {
+      const [cx, cy, k] = !n && hint ? [hint.x, hint.y, Math.min(0.6, Math.max(0.2, 5 * hint.r))] : TILES[turn++ % TILES.length];
+      const hit = look(src, sx, sy, side, cx, cy, k, false);
+      hit.mean = whole.mean;
+      // the middle of the picture, or a spot where an eye was just seen, is trusted as usual; elsewhere, hands and
+      // objects turn up far more often than eyes, so the match must be much surer
+      const trusted = !n && hint ? hint.sure : cx === 0.5 && cy === 0.5;
+      if (hit.d.found && !trusted && hit.d.p < P_AWAY) hit.d = { ...hit.d, found: false, eyeLike: false };
+      if (hit.d.found) { hint = { x: hit.d.x, y: hit.d.y, r: hit.d.r, misses: 0, sure: true }; return hit; }
+      if ((hit.d.p || 0) > (best.d.p || 0)) best = { ...hit, d: { ...hit.d, tooClose: whole.d.tooClose } };
+    }
+    if (best.d.p >= P_DOUBT) hint = { x: best.d.x, y: best.d.y, r: best.d.r, misses: 0, sure: false };
+    else if (hint && ++hint.misses > 3) hint = null;
+    return best;
+  }
+
   /** Detect in a region; if nothing is found, look again in sub-squares for a small (far-away) eye.
    *  tiles: "centre" (live camera: user aims roughly) or "grid" (uploads: eye can be anywhere). */
-  let altSize = false;
   function detectMulti(src, sx, sy, side, tiles = "centre") {
     // An uploaded photo may be an unusual or badly infected eye, so a doubtful match is kept (eyeLike = false)
     // and used only if nothing better turns up. The live camera must be sure before it gives directions.
@@ -315,24 +347,17 @@ const EyeTrack = (() => {
     const mean = load(src, sx, sy, side);
     const d = detect(lenient);
     const gl = d.found ? glare(d.x, d.y, 0.8 * d.r) : glare();
-    if (d.found && d.eyeLike) return { d, mean, gl };
+    if (d.found && d.eyeLike) { if (!lenient) hint = { x: d.x, y: d.y, r: d.r, misses: 0, sure: true }; return { d, mean, gl }; }
     let doubtful = d.found ? { d, mean, gl } : null;
-    const subs = tiles === "grid"
-      ? [[0.5, 0.5], [0.3, 0.3], [0.7, 0.3], [0.3, 0.7], [0.7, 0.7], [0.5, 0.3], [0.5, 0.7], [0.3, 0.5], [0.7, 0.5]]
-      : [[0.5, 0.5]];
-    // live camera: try one size of sub-square per frame, alternating, so a frame with no eye costs 2 searches, not 3
-    const sizes = lenient ? [0.45, 0.25] : [(altSize = !altSize) ? 0.45 : 0.25];
-    for (const k of sizes) {
+    if (!lenient) return searchLive(src, sx, sy, side, { d, mean, gl });
+    const subs = [[0.5, 0.5], [0.3, 0.3], [0.7, 0.3], [0.3, 0.7], [0.7, 0.7], [0.5, 0.3], [0.5, 0.7], [0.3, 0.5], [0.7, 0.5]];
+    for (const k of [0.45, 0.25]) {
       for (const [cx, cy] of subs) {
-        const s = side * k, x0 = sx + cx * side - s / 2, y0 = sy + cy * side - s / 2;
-        load(src, x0, y0, s);
-        const e = detect(lenient);
-        if (e.found) {
-          const g2 = glare(e.x, e.y, 0.8 * e.r);
-          const hit = { d: { ...e, x: (x0 - sx + e.x * s) / side, y: (y0 - sy + e.y * s) / side, r: e.r * s / side, small: true }, mean, gl: g2 };
-          if (e.eyeLike) return hit;
-          doubtful = doubtful || hit;
-        }
+        const hit = look(src, sx, sy, side, cx, cy, k, true);
+        if (!hit.d.found) continue;
+        hit.mean = mean;
+        if (hit.d.eyeLike) return hit;
+        doubtful = doubtful || hit;
       }
     }
     return doubtful || { d, mean, gl };
@@ -362,7 +387,7 @@ const EyeTrack = (() => {
     return { ...d, mean, glare: gl, focus: f, corneaPx: d.found ? 2 * d.r * side : 0 };
   }
 
-  return { SCORER, collect, collected, N, load, detect, detectMulti, sharpness, glare, focus, analyse, motion, resetMotion };
+  return { SCORER, collect, collected, N, load, detect, detectMulti, sharpness, glare, focus, analyse, motion, resetMotion, resetSearch };
 })();
 
 /* Run as a background worker (new Worker("eyetrack.js")): the page sends a small ImageBitmap of each camera
@@ -370,7 +395,7 @@ const EyeTrack = (() => {
 if (typeof document === "undefined" && typeof self !== "undefined" && typeof self.postMessage === "function") {
   self.onmessage = (e) => {
     const { id, bmp, reset } = e.data || {};
-    if (reset) EyeTrack.resetMotion();
+    if (reset) { EyeTrack.resetMotion(); EyeTrack.resetSearch(); }
     if (!bmp) return;
     let q;
     try {

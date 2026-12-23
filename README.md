@@ -63,7 +63,7 @@ Keep a separate set of phone photos, ideally from different patients, to measure
 - **Voice and beep cues:** "Move closer", "Too close, move back a little", "A little left/right/up/down", "Hold still, focusing",
   "Too dark, turn on the flash", "Perfect, hold still". Beeps speed up and rise in pitch as alignment improves, like a parking sensor.
   Left and right flip for "photographing myself" (rear camera, screen facing away) and for the mirrored front camera.
-- **Auto-capture:** after about 0.7 s of centred, correctly sized, sharp frames, the sharpest frame is kept, with shutter sound and vibration.
+- **Auto-capture:** an eye that is recognised consistently is photographed after about 0.25 to 0.5 s in view (it needn't be centred: the photo is cropped to the eye afterwards). The photo check runs before the shutter, so a frame it would refuse is skipped while the camera stays open, for up to 6 s. Shutter sound and vibration follow.
   The result is then read out.
 - The torch turns on automatically. 2× zoom is requested where supported, so the phone stays about 10 cm away, where it can focus.
   The app then crops digitally to the model's framing (cornea about 74% of the crop).
