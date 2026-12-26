@@ -16,25 +16,33 @@ It doesn't look at the retina.
 | `train/crop_figs.py` | Extracts the 9 example smartphone photos from Li et al. 2025 (CC BY 4.0) as a real-phone check set |
 | `train/eval_phone.py` | Quick check of the ONNX model on real phone photos. It uses a plain centre crop, not the website's auto-centring, so its scores run lower than the site's |
 | `train/recalib.py` | Re-picks thresholds for a trained checkpoint and shows which labels fire on healthy eyes |
-| `train/eye_scorer.py` | Trains the small eye/not-an-eye scorer used by the live camera (23 measurements per candidate circle → 20 hidden units). Input is candidate data exported from a local browser test rig (real eye photos, drawn eyes, fingers, skin); the weights it prints are pasted into `web/eyetrack.js` |
+| `train/eye_scorer.py` | Trains the small eye/not-an-eye scorer used by the live camera (23 measurements per candidate circle → 32 hidden units) from data made by `train/collect_candidates.js` (real eye photos, hands, skin, objects) |
+| `train/calibrate.py` | Sets the thresholds the way the website decides (averaged views) |
 | `train/make_voice.py` | Records the spoken directions into `web/voice/voice.wav` with the Windows built-in voice (Windows only) and prints the `VOICE` table for `web/app.js` |
 | `train/detector_harness.js` | Dev-only detector tests. They expect the fixtures to be served at `web/_test/` |
 | `data/` | Downloaded datasets (SLID) and derived caches. `data/web_test_fixtures/` holds the test images, kept out of the served site |
 
-## Current model (v2) results
-Held-out test set: 444 SLID images, simulated as phone photos.
+## Current model (v3) results
+The website averages five photos, each scored in two framings, and reports a condition only if at least 70% of views agree.
 
-| Measure | Value |
-|---|---|
-| Corneal infection (keratitis) | AUC 0.99, sensitivity 0.93, specificity 0.99 |
-| Any abnormality | sensitivity 0.88, specificity 0.83 |
-| 9 real phone photos, framed the way the site does | 4/9 matched. Pterygium 3/5, keratitis 1/3, the healthy eye was flagged |
+| Real photos, 5 photos x 2 framings averaged | v2 | v3 |
+|---|---|---|
+| 13 healthy eyes: any of the 10 conditions over its threshold | 70% | 50% |
+| 13 healthy eyes: infection or pterygium over its threshold | 6% | 3% |
+| 13 healthy eyes: flagged by the website (v3 counts only infection and pterygium) | – | 0% (4% "not clear") |
+| 11 eyes with pterygium: found by the website rule | 27% | 59% |
+| 11 eyes with corneal infection: found by the website rule | 20% | 64% |
 
-Changes since v1 (v1 cleared 0% of healthy eyes):
-- the split now stratifies normal eyes
-- label smoothing, mixup and drop-path
-- 10 slit-lamp epochs instead of 14
-- thresholds come from the middle of the near-best-F1 range
+So most of the drop in false alarms comes from no longer counting the eight unproven conditions, not from a better model.
+On 444 held-out SLID images rendered as phone photos, v3 finds infection with sensitivity 0.90 and specificity 0.97.
+
+The 35 real photos come from CC BY articles and were not used to train the classifier (some were used for the eye finder).
+They are not a fully independent test: v2's false alarms on them led to the choice of which conditions to count. They are also few,
+so treat the percentages as rough. `train/eval_real.py` repeats the check; `train/real_eyes.json` lists the photos and cornea positions.
+
+Why v2 failed: only 9% of SLID is healthy, so nearly every eye looked abnormal to it, and one badly framed photo decided the result.
+Changes in v3: healthy eyes shown 5 times as often, much wider framing variation, no positive weighting (1.5 for keratitis), thresholds set on
+averaged views (`train/calibrate.py`), and eight conditions that can't be checked on real photos are shown but never counted.
 
 ## Data sources
 | Source | Used? | Notes |
@@ -63,17 +71,17 @@ Keep a separate set of phone photos, ideally from different patients, to measure
 - **Voice and beep cues:** "Move closer", "Too close, move back a little", "A little left/right/up/down", "Hold still, focusing",
   "Too dark, turn on the flash", "Perfect, hold still". Beeps speed up and rise in pitch as alignment improves, like a parking sensor.
   Left and right flip for "photographing myself" (rear camera, screen facing away) and for the mirrored front camera.
-- **Auto-capture:** an eye that is recognised consistently is photographed after about 0.25 to 0.5 s in view (it needn't be centred: the photo is cropped to the eye afterwards). The photo check runs before the shutter, so a frame it would refuse is skipped while the camera stays open, for up to 6 s. Shutter sound and vibration follow.
+- **Auto-capture:** five separate photos, taken within 8 s. For each one the cornea must be about 260 camera pixels wide (the app zooms in up to 3x where the phone allows), sharp, consistently recognised and pass the photo check, and all five must agree on the size of the eye. Nothing is taken just because time has passed. After 15 s without success it says to use the white button.
   The result is then read out.
 - The torch turns on automatically. 2× zoom is requested where supported, so the phone stays about 10 cm away, where it can focus.
   The app then crops digitally to the model's framing (cornea about 74% of the crop).
 - **Photo gate** before the model runs. These photos are blocked, with a spoken reason and a "Retake" button:
   - too blurry (cornea focus < 12)
-  - too far (cornea < 100 px across)
+  - too far (cornea < 180 px across)
   - too dark or overexposed
   - eye not found
 
-  Slight blur (< 25) and a small eye (< 160 px) only get a warning. "Analyse anyway" is available but marks the result.
+  Slight blur (< 25) and a small eye (< 240 px) only get a warning. "Analyse anyway" is available but marks the result.
 - Test without a camera: `http://localhost:8765/?demo=<image url>` simulates a camera drifting into position.
   The detector test helpers are in `train/detector_harness.js`.
 

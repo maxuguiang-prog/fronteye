@@ -22,6 +22,14 @@ SIZE = 256
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
 ARCH = "mobilenetv3_large_100"
+WEIGHTS = None            # local copy of the ImageNet weights (--weights) for machines that can't download them
+HEALTHY_WEIGHT = 5        # only 9% of SLID is healthy; showing those eyes more often stops "everything is abnormal"
+
+
+def pretrained(**kw):
+    if WEIGHTS:
+        kw["pretrained_cfg_overlay"] = dict(file=WEIGHTS)
+    return timm.create_model(ARCH, pretrained=True, **kw)
 
 
 # ----------------------------------------------------------------------------- data
@@ -59,9 +67,10 @@ def crop_eye(it, rng, train):
     """Square crop centred on the cornea, side = cornea radius x factor (shows lids + sclera)."""
     im, cx, cy, r = it["img"], it["cx"], it["cy"], it["r"]
     if train:
-        fac = rng.uniform(2.1, 3.4)
-        cx += rng.uniform(-0.25, 0.25) * r
-        cy += rng.uniform(-0.25, 0.25) * r
+        # wide on purpose: the phone's eye finder is sometimes 30% out on size, and the answer must not depend on that
+        fac = rng.uniform(1.9, 4.0)
+        cx += rng.uniform(-0.35, 0.35) * r
+        cy += rng.uniform(-0.35, 0.35) * r
         ang = rng.uniform(-20, 20)
     else:
         fac, ang = 2.7, 0.0
@@ -149,7 +158,7 @@ class EyeDS(torch.utils.data.Dataset):
 # ----------------------------------------------------------------------------- grouping split
 @torch.no_grad()
 def group_split(items, labels, seed=0, target_groups=1400):
-    m = timm.create_model(ARCH, pretrained=True, num_classes=0).eval()
+    m = pretrained(num_classes=0).eval()
     ds = EyeDS(items, "eval")
     dl = torch.utils.data.DataLoader(ds, batch_size=64, num_workers=0)
     feats = torch.cat([F.normalize(m(x), dim=1) for x, _ in dl])
@@ -295,14 +304,16 @@ def pick_thresholds(P, Y, labels, target_sens):
 
 def fit(model, items, mode, epochs, lr, pos_weight, workers, tag):
     ds = EyeDS(items, mode, seed=hash(tag) & 0xffff)
-    dl = torch.utils.data.DataLoader(ds, batch_size=32, shuffle=True, num_workers=workers,
-                                     persistent_workers=workers > 0, drop_last=True)
+    w = [HEALTHY_WEIGHT if it["y"].max() == 0 else 1.0 for it in items]
+    sampler = torch.utils.data.WeightedRandomSampler(w, len(items), replacement=True)
+    dl = torch.utils.data.DataLoader(ds, batch_size=32, sampler=sampler, num_workers=workers,
+                                     drop_last=True)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.02)
     steps = epochs * len(dl)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.15)
     crit = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     for ep in range(epochs):
-        ds.epoch = ep
+        ds.epoch = ep          # new random framing every epoch
         t = time.time()
         loss = run_epoch(model, dl, opt, sched, crit)
         print(f"[{tag}] epoch {ep + 1}/{epochs} loss {loss:.4f} ({time.time() - t:.0f}s)", flush=True)
@@ -318,7 +329,10 @@ def main():
     ap.add_argument("--phone-csv")
     ap.add_argument("--phone-dir")
     ap.add_argument("--init", help="start from an existing checkpoint (skip stage 1)")
+    ap.add_argument("--weights", help="local ImageNet weights file for the backbone")
     a = ap.parse_args()
+    global WEIGHTS
+    WEIGHTS = a.weights
     torch.manual_seed(0); random.seed(0); np.random.seed(0)
     os.makedirs(a.out, exist_ok=True)
 
@@ -331,10 +345,10 @@ def main():
         json.dump({it["file"]: s for it, s in zip(items, split)}, f)
 
     Y = np.stack([it["y"] for it in tr])
-    pos = Y.sum(0)
-    pos_weight = torch.tensor(np.clip((len(Y) - pos) / np.maximum(pos, 1), 1, 15) ** 0.5, dtype=torch.float32)
+    # no push towards "abnormal", except a mild one for infection, where a miss costs the most
+    pos_weight = torch.tensor([1.5 if l == "keratitis" else 1.0 for l in labels], dtype=torch.float32)
 
-    model = timm.create_model(ARCH, pretrained=True, num_classes=len(labels), drop_rate=0.3, drop_path_rate=0.1)
+    model = pretrained(num_classes=len(labels), drop_rate=0.3, drop_path_rate=0.1)
     ck1 = os.path.join(a.out, "stage1.pt")
     if a.init:
         model.load_state_dict(torch.load(a.init, map_location="cpu"))

@@ -1,36 +1,25 @@
-"""Train the small eye scorer used by web/eyetrack.js to decide which candidate circle, if any, is a cornea.
-
-Input: candidate measurements exported by the browser test harness (17 numbers per circle, see features() in
-eyetrack.js), labelled 1 when the circle matches the true cornea of a real eye photo and 0 for other circles and
-for non-eye scenes (fingers, round objects, skin, the non-eye parts of eye photos). Photos are split by file, so
-the test score comes from photos the scorer never saw. Prints the weights as JS for eyetrack.js.
+"""Train the eye scorer in web/eyetrack.js. Input: cand0.json and cand1.json from collect_candidates.js.
+Prints held-out results against the current scorer; writes scorer_<size>_<alpha>.json, whose content goes into SCORER.
+The website uses scorer_32_0.03. Usage: python eye_scorer.py <work_folder> ../web/eyetrack.js
 """
-import json, sys
-import numpy as np
+import json,sys,re,numpy as np
 from sklearn.neural_network import MLPClassifier
-from sklearn.metrics import roc_auc_score
-
-rows = json.load(open(sys.argv[1]))
-X = np.array([r["f"] for r in rows], dtype=np.float64); y = np.array([r["y"] for r in rows]); g = np.array([r["g"] for r in rows])
-tr = np.char.startswith(g.astype(str), "train"); te = ~tr
-mu = X[tr].mean(0); sd = X[tr].std(0) + 1e-6
-Z = (X - mu) / sd
-rng = np.random.default_rng(0)
-pos = np.where(tr & (y == 1))[0]; neg = np.where(tr & (y == 0))[0]
-idx = np.concatenate([rng.choice(pos, len(neg), replace=True), neg])        # balance the classes
-best = None
-for hidden in (12, 20):
-  for alpha in (1e-3, 1e-2, 3e-2):
-    m = MLPClassifier(hidden_layer_sizes=(hidden,), alpha=alpha, max_iter=1500, random_state=0).fit(Z[idx], y[idx])
-    auc = roc_auc_score(y[te], m.predict_proba(Z[te])[:, 1])
-    print(f"hidden={hidden} alpha={alpha}: held-out AUC {auc:.4f}", file=sys.stderr)
-    if best is None or auc > best[0]: best = (auc, m)
-m = best[1]
-p = m.predict_proba(Z)[:, 1]
-for name, sel in [("test eyes", te & np.char.startswith(g.astype(str), "test") & (g != "test_neg") & (g != "test_slit") & (g != "test_drawn")), ("test slit", g == "test_slit"), ("test drawn", g == "test_drawn"), ("test non-eye", g == "test_neg")]:
-    s = sel & (y == 1); n = sel & (y == 0)
-    print(f"{name}: true circles >=0.5: {np.mean(p[s] >= .5) if s.any() else float('nan'):.3f}  wrong circles >=0.5: {np.mean(p[n] >= .5):.4f}  (n={s.sum()}/{n.sum()})", file=sys.stderr)
-r = lambda a: [round(float(v), 5) for v in np.ravel(a)]
-out = {"mu": r(mu), "sd": r(sd), "w1": [r(m.coefs_[0][:, j]) for j in range(m.coefs_[0].shape[1])], "b1": r(m.intercepts_[0]),
-       "w2": r(m.coefs_[1][:, 0]), "b2": round(float(m.intercepts_[1][0]), 5)}
-print(json.dumps(out, separators=(",", ":")))
+S=sys.argv[1]+'/'   # work folder
+R=json.load(open(S+'acc/cand0.json'))+json.load(open(S+'acc/cand1.json'))
+X=np.array([r['f'] for r in R]);y=np.array([r['y'] for r in R]);g=np.array([r['g'] for r in R]);tr=np.char.startswith(g,'train')
+old=json.loads(re.search(r'const SCORER = (\{.*?\});',open(sys.argv[2]).read()).group(1))
+def oldp(X):
+    h=np.maximum(0,((X-old['mu'])/old['sd'])@np.array(old['w1']).T+old['b1']);return 1/(1+np.exp(-(h@np.array(old['w2'])+old['b2'])))
+neg=np.char.endswith(g,'neg');slit=np.char.endswith(g,'slit');eye=~neg&~slit
+def rep(n,p):
+    for t in(.5,.7,.85):print(n,t,'eyes %.2f slit %.2f | wrong circle on eyes %.3f, hands/objects %.4f'%(np.mean(p[~tr&eye&(y==1)]>=t),np.mean(p[~tr&slit&(y==1)]>=t),np.mean(p[~tr&eye&(y==0)]>=t),np.mean(p[~tr&neg]>=t)))
+print({k:(int((g==k).sum()),int(y[g==k].sum())) for k in np.unique(g) if 'test' in k});rep('OLD',oldp(X))
+mu=X[tr].mean(0);sd=X[tr].std(0)+1e-6;Z=(X-mu)/sd;rng=np.random.default_rng(0)
+w=lambda m:np.where(tr&m)[0]
+idx=np.concatenate([rng.choice(w((y==1)&slit),6000),rng.choice(w((y==1)&eye),9000),w((y==0)&~neg),np.repeat(w(neg),4)])
+print('train rows',len(idx))
+best=None
+for h in(20,32):
+  for a in(3e-2,3e-1):
+    m=MLPClassifier((h,),alpha=a,max_iter=60,early_stopping=True,random_state=0,batch_size=256).fit(Z[idx],y[idx]);p=m.predict_proba(Z)[:,1];print('NEW',h,a);rep('  ',p)
+    json.dump({'mu':mu.round(5).tolist(),'sd':sd.round(5).tolist(),'w1':m.coefs_[0].T.round(5).tolist(),'b1':m.intercepts_[0].round(5).tolist(),'w2':m.coefs_[1][:,0].round(5).tolist(),'b2':round(float(m.intercepts_[1][0]),5)},open(S+f'acc/scorer_{h}_{a}.json','w'),separators=(',',':'))

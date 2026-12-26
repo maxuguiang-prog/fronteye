@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f3b3a">
 <title>FrontEye — smartphone front-of-eye screening</title>
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 <header class="top">
@@ -17,8 +17,8 @@
   <section class="hero">
     <h1>Spot corneal infection early, before it scars.</h1>
     <p class="lede">A flashlight photo of the <strong>front of the eye</strong>, checked on your phone for signs of
-      keratitis or corneal ulcer, corneal scarring, cataract, pterygium and other surface conditions.
-      It doesn't look at the retina.</p>
+      corneal infection (keratitis or ulcer) and pterygium. Other surface conditions are shown as experimental scores only.
+      It doesn't look at the retina, and it doesn't replace an eye doctor.</p>
     <p class="privacy">🔒 The photo is analysed on this device. Nothing is uploaded.</p>
   </section>
 
@@ -28,7 +28,7 @@
       <li>Use the <b>rear camera</b> with the <b>flashlight on</b>, about 10 cm from the eye.</li>
       <li>Hold the eyelids open gently. Look straight ahead.</li>
       <li>Fit the coloured part of the eye (the cornea) <b>inside the circle</b>. A voice tells you which way
-        to move, and the photo is taken automatically when it's right.</li>
+        to move, and five photos are taken automatically when it's right, so keep still for a few seconds.</li>
     </ol>
     <div class="buttons">
       <button id="btnCamera" class="primary">Open camera</button>
@@ -55,7 +55,7 @@
         </div>
       </div>
       <p class="hint">Listen and move <b>the phone</b>: <b>Left</b>, <b>Right</b>, <b>Up</b>, <b>Down</b>, <b>Closer</b>, <b>Back</b>.
-        The beeps speed up as you get closer. The flash comes on as you get close, and the photo is taken the moment the eye is lined up and sharp: listen for the shutter.</p>
+        The beeps speed up as you get closer. The flash comes on as you get close, and five photos are taken once the eye is large enough, lined up and sharp. Keep still until you hear “Photo taken”.</p>
     </div>
 
     <div id="editBox" hidden>
@@ -75,6 +75,7 @@
   <section id="gateCard" class="card gate" hidden role="alert">
     <h2 id="gateTitle">Retake the photo</h2>
     <ul id="gateList"></ul>
+    <p><b>Don't wait for a good photo</b> if the eye looks white or cloudy, is painful or very red, or sees worse than usual: see an eye doctor today.</p>
     <div class="buttons">
       <button id="btnGateRetake" class="primary">Retake photo</button>
       <button id="btnGateAnyway" class="link">Analyse anyway</button>
@@ -98,9 +99,9 @@
   <section id="how" class="card">
     <h2>How it works</h2>
     <div class="steps">
-      <div><span>1</span>Your phone crops a square around the cornea and checks focus, brightness and flash glare.</div>
+      <div><span>1</span>Your phone takes five photos. Each must be close enough, sharp and well lit, and all must agree on where the eye is.</div>
       <div><span>2</span>A small neural network (MobileNetV3, 17 MB, downloaded once) scores 10 front-of-eye conditions on the phone itself.</div>
-      <div><span>3</span>Each score is compared with a threshold set during testing. The corneal infection threshold is set to catch at least 90% of cases.</div>
+      <div><span>3</span>A condition is reported only if the photos agree. If they don't, the answer is "not clear" instead of a guess.</div>
     </div>
     <h3>What it screens for</h3>
     <ul class="conds" id="condList"></ul>
@@ -115,8 +116,8 @@
     <div id="metrics" class="metrics">Loading test results…</div>
     <p class="small"><b>Limits:</b> No labelled phone photo dataset was publicly available. The EyeHealer
       (Cai et al. 2021), UCSI/MOSAIC (Li et al. 2025) and CorneAI iPhone 13 Pro (Maehara et al. 2025) sets are available
-      on request only. Phone performance was measured on simulated phone images, plus a 9-image check on real
-      smartphone photos taken from Li et al. 2025 (CC BY 4.0). Real-world accuracy on phones is unproven.
+      on request only. Phone performance was measured on simulated phone images, plus a check on 35 real
+      eye photos from published articles (CC BY). Only infection and pterygium could be checked on them. Real-world accuracy on phones is unproven.
       Bacterial, fungal and viral keratitis are not told apart. Conjunctivitis without corneal involvement is shown only as "red eye".</p>
   </section>
 </main>
@@ -124,7 +125,7 @@
 <footer>FrontEye research prototype · not for clinical use</footer>
 
 <script src="ort/ort.wasm.min.js?v=1"></script>
-<script src="eyetrack.js?v=8"></script>
-<script src="app.js?v=12"></script>
+<script src="eyetrack.js?v=9"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>

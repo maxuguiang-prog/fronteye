@@ -1,0 +1,352 @@
+[
+{
+"name": "h_clinic1",
+"truth": "healthy",
+"file": "fpsyg-12-759229-g001.jpg",
+"eye": {
+"x": 352,
+"y": 205,
+"r": 225
+}
+},
+{
+"name": "h_old1",
+"truth": "healthy",
+"file": "abo-88-06-e2025-0053-g04.jpg",
+"eye": {
+"x": 498,
+"y": 118,
+"r": 48
+}
+},
+{
+"name": "h_old2",
+"truth": "healthy",
+"file": "abo-88-06-e2025-0053-g05.jpg",
+"eye": {
+"x": 500,
+"y": 542,
+"r": 42
+}
+},
+{
+"name": "h_yellow1",
+"truth": "healthy",
+"file": "jcm-14-03125-g002.jpg",
+"eye": {
+"x": 265,
+"y": 58,
+"r": 24
+}
+},
+{
+"name": "h_yellow2",
+"truth": "healthy",
+"file": "jcm-14-03125-g002.jpg",
+"eye": {
+"x": 313,
+"y": 257,
+"r": 24
+}
+},
+{
+"name": "h_pairL",
+"truth": "healthy",
+"file": "diagnostics-13-01767-g002.jpg",
+"eye": {
+"x": 240,
+"y": 72,
+"r": 26
+}
+},
+{
+"name": "h_pairR",
+"truth": "healthy",
+"file": "diagnostics-13-01767-g002.jpg",
+"eye": {
+"x": 533,
+"y": 82,
+"r": 26
+}
+},
+{
+"name": "h_dim",
+"truth": "healthy",
+"file": "diagnostics-14-02026-g003.jpg",
+"eye": {
+"x": 125,
+"y": 85,
+"r": 62
+}
+},
+{
+"name": "h_strabL",
+"truth": "healthy",
+"file": "formative_v9i1e79280_fig2.jpg",
+"eye": {
+"x": 301,
+"y": 425,
+"r": 30
+}
+},
+{
+"name": "h_strabR",
+"truth": "healthy",
+"file": "formative_v9i1e79280_fig2.jpg",
+"eye": {
+"x": 498,
+"y": 425,
+"r": 30
+}
+},
+{
+"name": "h_iris1",
+"truth": "healthy",
+"file": "10792_2022_2437_Fig3_HTML.jpg",
+"eye": {
+"x": 170,
+"y": 175,
+"r": 162
+}
+},
+{
+"name": "h_iris2",
+"truth": "healthy",
+"file": "10792_2022_2437_Fig3_HTML.jpg",
+"eye": {
+"x": 520,
+"y": 170,
+"r": 162
+}
+},
+{
+"name": "p_mild",
+"truth": "pterygium",
+"file": "fpsyg-12-759229-g002.jpg",
+"eye": {
+"x": 365,
+"y": 215,
+"r": 215
+}
+},
+{
+"name": "p_big",
+"truth": "pterygium",
+"file": "fpsyg-12-759229-g003.jpg",
+"eye": {
+"x": 400,
+"y": 195,
+"r": 220
+}
+},
+{
+"name": "p_phone1",
+"truth": "pterygium",
+"file": "abo-88-06-e2025-0053-g02.jpg",
+"eye": {
+"x": 297,
+"y": 310,
+"r": 98
+}
+},
+{
+"name": "p_phone2",
+"truth": "pterygium",
+"file": "abo-88-06-e2025-0053-g04.jpg",
+"eye": {
+"x": 482,
+"y": 455,
+"r": 44
+}
+},
+{
+"name": "p_phone3",
+"truth": "pterygium",
+"file": "abo-88-06-e2025-0053-g05.jpg",
+"eye": {
+"x": 500,
+"y": 170,
+"r": 43
+}
+},
+{
+"name": "p_b",
+"truth": "pterygium",
+"file": "diagnostics-14-02026-g003.jpg",
+"eye": {
+"x": 430,
+"y": 75,
+"r": 70
+}
+},
+{
+"name": "p_c",
+"truth": "pterygium",
+"file": "diagnostics-14-02026-g003.jpg",
+"eye": {
+"x": 635,
+"y": 65,
+"r": 62
+}
+},
+{
+"name": "g003_1_normal",
+"truth": "healthy",
+"file": "eyes/g003_1_normal.jpg",
+"eye": {
+"x": 98.01999999999998,
+"y": 77.73999999999998,
+"r": 35.49
+}
+},
+{
+"name": "g003_2_keratitis",
+"truth": "keratitis",
+"file": "eyes/g003_2_keratitis.jpg",
+"eye": {
+"x": 84.0,
+"y": 85.67999999999999,
+"r": 40.32
+}
+},
+{
+"name": "g003_4_pterygium",
+"truth": "pterygium",
+"file": "eyes/g003_4_pterygium.jpg",
+"eye": {
+"x": 84.5,
+"y": 84.5,
+"r": 42.25
+}
+},
+{
+"name": "g004_1_keratitis",
+"truth": "keratitis",
+"file": "eyes/g004_1_keratitis.jpg",
+"eye": {
+"x": 61.5,
+"y": 65.19,
+"r": 51.660000000000004
+}
+},
+{
+"name": "g004_2_keratitis",
+"truth": "keratitis",
+"file": "eyes/g004_2_keratitis.jpg",
+"eye": {
+"x": 66.0,
+"y": 68.64,
+"r": 51.48
+}
+},
+{
+"name": "g004_3_pterygium",
+"truth": "pterygium",
+"file": "eyes/g004_3_pterygium.jpg",
+"eye": {
+"x": 60.63,
+"y": 55.47,
+"r": 52.88999999999999
+}
+},
+{
+"name": "g004_4_pterygium",
+"truth": "pterygium",
+"file": "eyes/g004_4_pterygium.jpg",
+"eye": {
+"x": 64.77,
+"y": 66.03999999999999,
+"r": 57.15
+}
+},
+{
+"name": "g004_5_pterygium",
+"truth": "pterygium",
+"file": "eyes/g004_5_pterygium.jpg",
+"eye": {
+"x": 52.92,
+"y": 56.699999999999996,
+"r": 47.879999999999995
+}
+},
+{
+"name": "k0",
+"truth": "keratitis",
+"file": "eyes/k0.jpg",
+"eye": {
+"x": 74.97000000000001,
+"y": 52.02,
+"r": 48.96000000000001
+}
+},
+{
+"name": "k1",
+"truth": "keratitis",
+"file": "eyes/k1.jpg",
+"eye": {
+"x": 63.13999999999999,
+"y": 49.28,
+"r": 49.28
+}
+},
+{
+"name": "k2",
+"truth": "keratitis",
+"file": "eyes/k2.jpg",
+"eye": {
+"x": 66.22,
+"y": 52.36,
+"r": 49.28
+}
+},
+{
+"name": "k3",
+"truth": "keratitis",
+"file": "eyes/k3.jpg",
+"eye": {
+"x": 70.03,
+"y": 47.68000000000001,
+"r": 47.68000000000001
+}
+},
+{
+"name": "k4",
+"truth": "keratitis",
+"file": "eyes/k4.jpg",
+"eye": {
+"x": 71.91000000000001,
+"y": 36.72,
+"r": 52.02
+}
+},
+{
+"name": "k5",
+"truth": "keratitis",
+"file": "eyes/k5.jpg",
+"eye": {
+"x": 66.22,
+"y": 46.2,
+"r": 50.82
+}
+},
+{
+"name": "k6",
+"truth": "keratitis",
+"file": "eyes/k6.jpg",
+"eye": {
+"x": 60.06,
+"y": 44.66,
+"r": 47.74
+}
+},
+{
+"name": "k7",
+"truth": "keratitis",
+"file": "eyes/k7.jpg",
+"eye": {
+"x": 73.01,
+"y": 44.7,
+"r": 46.190000000000005
+}
+}
+]

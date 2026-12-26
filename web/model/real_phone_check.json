@@ -1,11 +1,19 @@
-[
-{"file":"g003_1_normal.jpg","truth":[],"flagged":["pinguecula"],"probs":{"keratitis":0.0099,"corneal_scar":0.0858,"cataract":0.2529,"pterygium":0.0412,"pinguecula":0.6057,"red_eye":0.008,"subconj_hemorrhage":0.0579,"growth_or_spot":0.3553,"corneal_dystrophy":0.1514,"lens_implant_or_dislocation":0.0822},"ok":false,"framing":"app autoCentre"},
-{"file":"g003_2_keratitis.jpg","truth":["keratitis"],"flagged":["corneal_scar"],"probs":{"keratitis":0.1784,"corneal_scar":0.3636,"cataract":0.0498,"pterygium":0.0477,"pinguecula":0.1182,"red_eye":0.0109,"subconj_hemorrhage":0.0523,"growth_or_spot":0.1501,"corneal_dystrophy":0.108,"lens_implant_or_dislocation":0.037},"ok":false,"framing":"app autoCentre"},
-{"file":"g003_3_conjunctivitis.jpg","truth":["red_eye"],"flagged":[],"probs":{"keratitis":0.1252,"corneal_scar":0.2414,"cataract":0.0832,"pterygium":0.0407,"pinguecula":0.0232,"red_eye":0.1046,"subconj_hemorrhage":0.1083,"growth_or_spot":0.2208,"corneal_dystrophy":0.2825,"lens_implant_or_dislocation":0.1864},"ok":false,"framing":"app autoCentre"},
-{"file":"g003_4_pterygium.jpg","truth":["pterygium"],"flagged":["pterygium"],"probs":{"keratitis":0.0809,"corneal_scar":0.025,"cataract":0.0639,"pterygium":0.7891,"pinguecula":0.0408,"red_eye":0.0255,"subconj_hemorrhage":0.077,"growth_or_spot":0.2288,"corneal_dystrophy":0.09,"lens_implant_or_dislocation":0.0339},"ok":true,"framing":"app autoCentre"},
-{"file":"g004_1_keratitis.jpg","truth":["keratitis"],"flagged":["pinguecula","growth_or_spot"],"probs":{"keratitis":0.053,"corneal_scar":0.0469,"cataract":0.2049,"pterygium":0.0595,"pinguecula":0.421,"red_eye":0.0575,"subconj_hemorrhage":0.0952,"growth_or_spot":0.9036,"corneal_dystrophy":0.0179,"lens_implant_or_dislocation":0.0945},"ok":false,"framing":"app autoCentre"},
-{"file":"g004_2_keratitis.jpg","truth":["keratitis"],"flagged":["keratitis","pinguecula","red_eye"],"probs":{"keratitis":0.8746,"corneal_scar":0.0346,"cataract":0.2856,"pterygium":0.3876,"pinguecula":0.4087,"red_eye":0.867,"subconj_hemorrhage":0.1528,"growth_or_spot":0.006,"corneal_dystrophy":0.4971,"lens_implant_or_dislocation":0.0357},"ok":true,"framing":"app autoCentre"},
-{"file":"g004_3_pterygium.jpg","truth":["pterygium"],"flagged":[],"probs":{"keratitis":0.0228,"corneal_scar":0.0304,"cataract":0.3798,"pterygium":0.7448,"pinguecula":0.1773,"red_eye":0.014,"subconj_hemorrhage":0.1349,"growth_or_spot":0.4439,"corneal_dystrophy":0.0462,"lens_implant_or_dislocation":0.1528},"ok":false,"framing":"app autoCentre"},
-{"file":"g004_4_pterygium.jpg","truth":["pterygium"],"flagged":["pterygium"],"probs":{"keratitis":0.0676,"corneal_scar":0.0751,"cataract":0.4626,"pterygium":0.9898,"pinguecula":0.0474,"red_eye":0.009,"subconj_hemorrhage":0.0365,"growth_or_spot":0.0135,"corneal_dystrophy":0.1744,"lens_implant_or_dislocation":0.049},"ok":true,"framing":"app autoCentre"},
-{"file":"g004_5_pterygium.jpg","truth":["pterygium"],"flagged":["pterygium"],"probs":{"keratitis":0.0541,"corneal_scar":0.1339,"cataract":0.2629,"pterygium":0.8895,"pinguecula":0.0493,"red_eye":0.0439,"subconj_hemorrhage":0.0309,"growth_or_spot":0.021,"corneal_dystrophy":0.3779,"lens_implant_or_dislocation":0.0543},"ok":true,"framing":"app autoCentre"}
-]
+{
+ "photos": 35,
+ "trained_on": false,
+ "healthy": {
+  "eyes": 13,
+  "flagged": 0.0,
+  "unclear": 0.04
+ },
+ "pterygium": {
+  "eyes": 11,
+  "found": 0.59,
+  "missed": 0.34
+ },
+ "keratitis": {
+  "eyes": 11,
+  "found": 0.64,
+  "missed": 0.27
+ }
+}

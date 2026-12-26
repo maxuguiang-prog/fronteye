@@ -83,7 +83,9 @@ function validateMeta(m) {
     && Array.isArray(m.mean) && m.mean.length === 3 && m.mean.every((v) => isNum(v, 0, 1))
     && Array.isArray(m.std) && m.std.length === 3 && m.std.every((v) => isNum(v, 1e-3, 1))
     && m.thresholds && m.labels.every((l) => isNum(m.thresholds[l], 0.001, 0.999));
-  if (!ok) throw new Error("model settings failed validation");
+  if (!ok || !(m.experimental === undefined || (Array.isArray(m.experimental) && m.experimental.every((l) => m.labels.includes(l)))))
+    throw new Error("model settings failed validation");
+  m.experimental = m.experimental || [];
   return m;
 }
 /** Model output: exactly one finite probability per label, clamped to [0, 1]. */
@@ -97,7 +99,7 @@ const DEV = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
 /* ---------------- model ---------------- */
 /** The model and the engine that runs it, each downloaded once, while the camera is open, and kept in memory until used. */
-const MODEL_FILE = "model/model.onnx", ENGINE_FILE = "ort/ort-wasm-simd-threaded.wasm";
+const MODEL_FILE = "model/model.onnx?v=3", ENGINE_FILE = "ort/ort-wasm-simd-threaded.wasm";
 const downloads = new Map();
 function fileBytes(path) {
   if (!downloads.has(path)) {
@@ -109,7 +111,7 @@ function fileBytes(path) {
 }
 async function loadModel() {
   if (session) return;
-  if (!meta) meta = validateMeta(await fetchJSON("model/model_meta.json"));
+  if (!meta) meta = validateMeta(await fetchJSON("model/model_meta.json?v=3"));
   ort.env.wasm.wasmPaths = new URL("ort/", document.baseURI).href;
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.wasmBinary = await fileBytes(ENGINE_FILE);
@@ -295,8 +297,11 @@ const Sound = (() => {
 const TARGET_R = 0.37;            // model framing: cornea radius / crop side (crop = 2.7 x radius)
 const LIVE_R = 0.15;              // camera guide: cornea radius / view side at ~10 cm (2x zoom where available);
                                   // phones can't focus close enough to fill the frame, so we crop digitally instead
-const MIN_SIZE = 0.5;             // smallest accepted eye, as a share of LIVE_R: about 160 px across on a 1080p camera,
-                                  // which is all the model needs because the photo is cropped to the eye afterwards
+const MIN_PX = 260;               // the cornea must be this wide in real camera pixels before a photo is taken
+const MAX_ZOOM = 3;               // phones can't focus very close, so the camera zooms in rather than sending the phone closer
+const SHOTS = 5, SHOT_AGE = 8000; // the result is worked out from several separate photos taken within a few seconds
+/** Smallest accepted eye as a share of LIVE_R, for this camera's resolution. */
+const minSize = () => Math.min(0.95, Math.max(0.6, MIN_PX / (2 * LIVE_R * (viewSquare($("video")).s || 1080))));
 const WORK = 640;                 // camera frames are analysed at this size (enough for a 10 cm eye; much faster)
 const HOLD_MS = 600;              // keep following the eye this long when a shake loses it for a moment
 const STEADY_MS = 500;            // how long the picture must be calm before directions resume
@@ -306,7 +311,7 @@ const live = { facing: "environment", self: true, best: null, timer: 0, prevCue:
   sess: 0, bitmapErrors: 0, busy: false, busySince: 0, lastAt: 0, lastFrameAt: 0, seen: null, seenAt: 0, guideSince: 0, restarts: 0, watchdog: 0 };
 const workCanvas = document.createElement("canvas");
 workCanvas.width = workCanvas.height = WORK;
-const EYE_WORKER = "eyetrack.js?v=8";
+const EYE_WORKER = "eyetrack.js?v=9";
 let tracker = null;              // background worker; false = not available, analyse on the page instead
 function getTracker() {
   if (tracker !== null) return tracker;
@@ -353,6 +358,10 @@ async function startCamera() {
     const zoom = Math.min(2, caps.zoom.max);
     try { await track.applyConstraints({ advanced: [{ zoom }] }); live.zoom = zoom; } catch (e) {}
   }
+  else if (caps.width && caps.width.max >= 2560) {         // no zoom: ask for more pixels instead
+    try { await track.applyConstraints({ width: { ideal: 2560 }, height: { ideal: 1440 } }); } catch (e) {}
+  }
+  live.zoomMax = live.zoom ? Math.min(MAX_ZOOM, caps.zoom.max) : 0;
   if (!stream) return false;
   resetTracking();
   live.sess++;
@@ -363,7 +372,7 @@ async function startCamera() {
 }
 function resetTracking() {
   dropBest();
-  Object.assign(live, { recent: [], votes: [], firstTry: 0, rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, openedAt: performance.now(), inView: 0, nearView: 0, maybeView: 0, copying: false, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
+  Object.assign(live, { recent: [], votes: [], shots: [], zoomAt: 0, rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, openedAt: performance.now(), inView: 0, nearView: 0, maybeView: 0, copying: false, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
     lastAt: performance.now(), lastFrameAt: performance.now() });
   const t = getTracker();
   if (t) t.postMessage({ reset: true }); else { EyeTrack.resetMotion(); EyeTrack.resetSearch(); }
@@ -389,7 +398,7 @@ $("cameraBox").addEventListener("click", (e) => { if (e.target.closest("button")
 function prefetchModel() {
   if (session) return;
   for (const f of [MODEL_FILE, ENGINE_FILE]) fileBytes(f).catch(() => {});                  // a failed download is tried again after the photo
-  if (!meta) fetchJSON("model/model_meta.json").then((m) => { meta = meta || validateMeta(m); }).catch(() => {});
+  if (!meta) fetchJSON("model/model_meta.json?v=3").then((m) => { meta = meta || validateMeta(m); }).catch(() => {});
 }
 
 async function setTorch(on) {
@@ -475,7 +484,7 @@ function cueFor(q) {
     return { k: dy > 0 ? "move-down" : "move-up", lvl: off < 0.2 ? 3 : 2, prog, text: dy > 0 ? "Down" : "Up" };
   };
   if (off > 0.3) return side();                          // far off centre: centre first, or the eye leaves the picture
-  if (ratio < MIN_SIZE) return { k: "closer", lvl: ratio < 0.3 ? 1 : 2, prog, text: "Closer" };
+  if (ratio < minSize()) return { k: "closer", lvl: ratio < 0.3 ? 1 : 2, prog, text: "Closer" };
   if (ratio > 2.2) return { k: "back", lvl: 2, prog, text: "Back" };
   if (off > lim) return side();
   if (q.focus < FOCUS_MIN_LIVE) return { k: "focus", lvl: 3, prog, text: "Hold still", good: q.focus >= FOCUS_BLOCK };
@@ -565,7 +574,7 @@ function onReading(raw, sess) {
   torchFor(cue, q, now);                                 // before anything that waits for the voice
   const due = trackEye(q, now, dt);
   // it can't recognise this eye (a very red one, for example): every 5 s, say how to take the photo by hand
-  if (/^(noeye|stuck)$/.test(cue.k) && now - live.openedAt > 5000 && (now - live.openedAt) % 5000 < 2000)
+  if ((/^(noeye|stuck)$/.test(cue.k) || now - live.openedAt > 15000) && now - live.openedAt > 5000 && (now - live.openedAt) % 5000 < 2000)
     cue = { k: "tap", lvl: 0, text: "Tap the white button" };
   // probably an eye, held in the middle, but not certain: ask for stillness instead of "Find the eye"
   if (!q.found && live.maybeView > 400) cue = { k: "steady", lvl: 2, prog: 0.5, text: "Hold still" };
@@ -600,9 +609,10 @@ function onReading(raw, sess) {
 }
 /** Big word on screen; directions get a small reminder that they are for moving the phone. */
 function setCue(cue) {
-  if ($("cueText").textContent === cue.text) return;
+  if ($("cueText").textContent === cue.text && live.cueShots === (live.shots || []).length) return;
+  live.cueShots = (live.shots || []).length;
   $("cueText").textContent = cue.text;
-  $("cueSub").textContent = /^(move-|closer|back|stuck)/.test(cue.k) ? "Move the phone" : "";
+  $("cueSub").textContent = live.shots && live.shots.length && !/^(move-|closer|back|stuck|taken)/.test(cue.k) ? `Photo ${Math.min(SHOTS, live.shots.length + 1)} of ${SHOTS}` : /^(move-|closer|back|stuck)/.test(cue.k) ? "Move the phone" : "";
 }
 /** Flash on as soon as an eye is seen (or when it's too dark to see), so nobody waits for it later. Off again the moment the photo is taken. */
 function torchFor(cue, q, now) {
@@ -615,10 +625,12 @@ function torchFor(cue, q, now) {
  *  this adds up how long an eye has been in view and then settles for the sharpest frame so far.
  *  Returns true when the photo is due. The photo check afterwards still refuses one that is too blurry to judge. */
 function trackEye(q, now, dt) {
+  zoomIn(q, now);
   const size = (q.r || 0) / LIVE_R, off = Math.max(Math.abs(q.x - 0.5), Math.abs(q.y - 0.5));
-  const near = q.found && off < 0.34 && size > 0.42 && size < 2.8;
-  const inView = near && off < 0.3 && size >= MIN_SIZE && size < 2.4;
-  const maybe = near || (!q.found && q.p >= 0.3 && off < 0.2 && size > 0.6 && size < 2.6);
+  const big = size >= minSize();                                         // never too far away, however long it takes
+  const near = q.found && big && off < 0.34 && size < 2.4;
+  const inView = near && off < 0.28 && size < 2.2;
+  const maybe = near || (!q.found && q.p >= 0.25 && big && off < 0.2 && size < 2.2);
   const add = (t, yes) => Math.max(0, t + (yes ? dt : -0.25 * dt));       // a missed frame doesn't restart the wait
   live.inView = add(live.inView, inView);
   live.nearView = add(live.nearView, near);
@@ -630,8 +642,20 @@ function trackEye(q, now, dt) {
   live.votes = (live.votes || []).concat(q.found ? 1 : 0).slice(-8);
   const sure = eyeSure();
   if (f < 0) return false;
-  if (f >= FOCUS_BLOCK) return (sure && ((live.inView > 250 && f >= FOCUS_WARN) || (live.inView > 500 && f >= FOCUS_MIN_LIVE) || live.nearView > 900)) || live.nearView > 1800 || live.maybeView > 2200;
-  return live.maybeView > 3000;                          // still blurry: wait a little longer, as a refused photo costs more time
+  if (f < FOCUS_BLOCK) return false;                       // a blurred frame is never used
+  // the first photo needs a settled, consistent eye; the following ones come from new moments, not the same instant
+  const wait = live.shots.length ? 250 : 500;
+  return (sure && ((live.inView > wait && f >= FOCUS_WARN) || (live.inView > 2 * wait && f >= FOCUS_MIN_LIVE))) || live.nearView > 1500 || live.maybeView > 2200;
+}
+/** The eye is steady but small: zoom in, so the phone can stay where it is able to focus. */
+function zoomIn(q, now) {
+  const size = (q.r || 0) / LIVE_R;
+  if (!live.zoom || !q.found || !eyeSure() || size >= 0.95 || live.zoom >= live.zoomMax - 0.05 || now - live.zoomAt < 900) return;
+  if (Math.max(Math.abs(q.x - 0.5), Math.abs(q.y - 0.5)) > 0.2) return;   // zooming would push it out of the picture
+  const track = stream && stream.getVideoTracks()[0], zoom = Math.min(live.zoomMax, live.zoom * Math.min(1.35, 1.05 / size));
+  live.zoomAt = now;
+  if (track) track.applyConstraints({ advanced: [live.torch ? { zoom, torch: true } : { zoom }] })
+    .then(() => { live.zoom = zoom; live.rHist = []; dropBest(); }).catch(() => { live.zoomMax = 0; });
 }
 /** An eye was recognised in at least 3 of every 4 recent readings. */
 function eyeSure() {
@@ -648,7 +672,7 @@ function keepBest(q, now) {
     if (sess !== live.sess || !stream) { if (img.close) img.close(); return; }
     // measured over an eye-sized area: a pupil or a reflection mistaken for the eye would score far too high
     // and over the eye itself, as the photo check does afterwards: the lower of the two, so a photo it would refuse isn't taken
-    const at = (r) => EyeTrack.focus(img, 0, 0, img.width, { found: true, x: q.x, y: q.y, r });
+    const at = (r) => EyeTrack.eyeFocus(img, 0, 0, img.width, { found: true, x: q.x, y: q.y, r });
     const wide = 0.72 * LIVE_R, focus = q.r < wide ? Math.min(at(wide), at(q.r)) : at(q.r);
     const b = live.best;                                       // a frame that is surely an eye beats a doubtful one
     if (b && (b.q.eyeLike === q.eyeLike ? b.focus >= focus : b.q.eyeLike)) { if (img.close) img.close(); return; }
@@ -663,35 +687,46 @@ function dropBest() {
   if (live.best && live.best.img.close) live.best.img.close();
   live.best = null;
 }
-/** Take the best frame. While the camera runs by itself (now is given), the photo check is run first and a frame it would
- *  refuse is dropped, so the camera simply carries on instead of sending the person back for a retake. After RETRY_MS of
- *  refusals the photo is taken anyway, and the check then says what is wrong. Returns true when the photo was taken. */
-const RETRY_MS = 6000;
+/** Take the best frame. While the camera runs by itself (now is given), each frame has to pass the photo check, and SHOTS
+ *  of them that agree on the size of the eye are collected before the camera stops. A frame that fails is dropped and the
+ *  camera carries on: nothing is ever taken just because time has passed. Returns true when the camera is finished. */
 function captureBest(now) {
   const { img, q } = live.best;
   const copy = document.createElement("canvas");
   copy.width = img.width; copy.height = img.height;
   copy.getContext("2d").drawImage(img, 0, 0);
-  if (now) {
-    live.firstTry = live.firstTry || now;
-    if (now - live.firstTry < RETRY_MS && !wouldPass(copy, q)) {
-      dropBest();
-      live.inView = live.nearView = live.maybeView = 0;
-      return false;
-    }
-  }
   dropBest();
-  finishCapture(copy, q);
+  if (!now) { finishCapture(copy, q); return true; }
+  live.inView = live.nearView = live.maybeView = 0;
+  const rect = framed(copy, q);
+  if (!rect) return false;
+  live.shots = live.shots.filter((s) => now - s.at < SHOT_AGE).concat({ canvas: copy, rect, eye: rect.side / copy.width / (live.zoom || 1), det: q, at: now });
+  // the same eye can't change size: a photo framed on a pupil, a lid or a shadow stands out and is left out
+  const mid = live.shots.map((s) => s.eye).sort((a, b) => a - b)[live.shots.length >> 1];
+  const same = live.shots.filter((s) => Math.abs(s.eye / mid - 1) < 0.25);
+  if (same.length < SHOTS) {
+    if (live.shots.length >= 2 * SHOTS) live.shots = same;
+    Sound.tone(1200, 0.05, 0.2);
+    return false;
+  }
+  const mine = same.slice(-SHOTS);
+  finishCapture(mine[SHOTS >> 1].canvas, mine[SHOTS >> 1].det, mine);
   return true;
 }
-/** The same framing and photo check as after a capture, on a frame that hasn't been taken yet. */
-function wouldPass(canvas, det) {
+/** Frame a photo on the cornea and run the photo check on it. Returns the crop, or null if it isn't good enough. */
+function framed(canvas, det) {
   const old = src, oldView = { ...view };
   src = canvas;
   Object.assign(view, { zoom: 1, ox: 0, oy: 0 });
   live.eyeSeen = !!(det && det.eyeLike) && eyeSure();
-  try { return autoCentre() && checkPhoto().problems.length === 0; }
-  finally { src = old; Object.assign(view, oldView); }
+  try {
+    if (!autoCentre() || checkPhoto().problems.length) return null;
+    const c = cropRect(), r = TARGET_R * c.side / canvas.width;
+    // the live camera and the photo itself must point at the same circle
+    if (det && (Math.hypot((c.x + c.side / 2) / canvas.width - det.x, (c.y + c.side / 2) / canvas.height - det.y) > 0.5 * det.r
+        || r / det.r < 0.7 || r / det.r > 1.45)) return null;
+    return c;
+  } finally { src = old; Object.assign(view, oldView); }
 }
 
 function drawOverlay(q, cue) {
@@ -729,7 +764,7 @@ async function demoStream(url) {
   return c.captureStream(30);
 }
 
-function finishCapture(canvas, det) {
+function finishCapture(canvas, det, shots = null) {
   const sure = eyeSure();                                // otherwise the photo itself must pass the "is this an eye" check
   Sound.beep(0);
   Sound.shutter();
@@ -740,7 +775,7 @@ function finishCapture(canvas, det) {
   stopCamera(false);
   setTimeout(() => { $("camWrap").hidden = true; }, 350);
   // the picture stays in memory: no JPEG copy to make and read back. The short wait lets the shutter flash show first.
-  setTimeout(() => { startEdit(canvas); live.eyeSeen = !!(det && det.eyeLike) && sure; analyse(); }, 30);
+  setTimeout(() => { startEdit(canvas); live.eyeSeen = !!(det && det.eyeLike) && sure; analyse(shots); }, 30);
 }
 
 /* ---------------- upload + crop editor ---------------- */
@@ -844,7 +879,7 @@ $("zoom").oninput = (e) => {
 $("btnRetake").onclick = () => { $("editBox").hidden = true; $("resultCard").hidden = true; };
 
 /* ---------------- photo gate: refuse photos the model can't judge ---------------- */
-const CORNEA_PX_BLOCK = 100, CORNEA_PX_WARN = 160;  // cornea diameter in original-photo pixels
+const CORNEA_PX_BLOCK = 180, CORNEA_PX_WARN = 240;  // cornea diameter in original-photo pixels
 /** Analyse the crop as the live camera sees an eye (cornea about LIVE_R of the picture), and report in crop units.
  *  The eye check was trained at that scale; a crop where the cornea fills the frame looks "too close" to it. */
 function analyseCrop(r) {
@@ -893,6 +928,7 @@ function showGate(problems) {
   $("gateTitle").textContent = problems.length === 1 ? TITLE[problems[0].k]
     : problems.map((p) => TITLE[p.k]).join(" · ");
   setHTML($("gateList"), html`${problems.map((p) => html`<li>${p.text}</li>`)}`);
+  $("btnGateAnyway").hidden = !problems.every((p) => p.k === "noeye" || p.k === "unsure");
   $("gateCard").hidden = false;
   $("resultCard").hidden = true;
   $("gateCard").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -906,35 +942,60 @@ $("btnGateRetake").onclick = () => {
 $("btnGateAnyway").onclick = () => { $("gateCard").hidden = true; runModel(pendingWarns.concat(["Analysed despite a failed photo check. Treat this result with extra caution."])); };
 
 /* ---------------- inference ---------------- */
-function analyse() {
+function analyse(shots = null) {
   const chk = checkPhoto();
   pendingWarns = chk.warns.concat(chk.problems.map((p) => p.text));
   if (chk.problems.length) return showGate(chk.problems);
   $("gateCard").hidden = true;
-  runModel(chk.warns);
+  runModel(chk.warns, shots);
 }
 $("btnAnalyse").onclick = () => analyse();
 
-async function runModel(warns) {
+/** One crop as model input. */
+function toInput(canvas, r, n) {
+  const c = document.createElement("canvas");
+  c.width = c.height = n;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.fillStyle = "#000"; g.fillRect(0, 0, n, n);
+  g.imageSmoothingQuality = "high";
+  g.drawImage(canvas, r.x, r.y, r.side, r.side, 0, 0, n, n);
+  const px = g.getImageData(0, 0, n, n).data, data = new Float32Array(3 * n * n);
+  for (let i = 0; i < n * n; i++) for (let ch = 0; ch < 3; ch++)
+    data[ch * n * n + i] = (px[i * 4 + ch] / 255 - meta.mean[ch]) / meta.std[ch];
+  return data;
+}
+/** The same crop, shifted and scaled a little: a real finding doesn't depend on a few pixels of framing. */
+const NUDGES = [[0, 0, 1], [0.05, 0.03, 0.9], [-0.05, -0.03, 1.12], [0.03, -0.05, 1.06], [-0.03, 0.05, 0.95]];
+const nudge = (r, [dx, dy, k]) => ({ x: r.x + r.side * (dx + (1 - k) / 2), y: r.y + r.side * (dy + (1 - k) / 2), side: r.side * k });
+/** Scores of every view, one row per view: each of the photos in two framings, or a single photo in five. */
+async function scoreViews(shots) {
+  const n = meta.size;
+  const views = shots ? shots.flatMap((s, i) => [[s.canvas, s.rect], [s.canvas, nudge(s.rect, NUDGES[1 + i % 4])]])
+    : NUDGES.map((k) => [src, nudge(cropRect(), k)]);
+  const rows = [];
+  for (const [canvas, r] of views) {
+    const out = await session.run({ image: new ort.Tensor("float32", toInput(canvas, r, n), [1, 3, n, n]) });
+    rows.push(validateProbs(out.probs && out.probs.data, meta.labels.length));
+  }
+  return rows;
+}
+/** One answer from all views. "yes": the average passes the threshold and nearly all views agree. "unsure": they don't agree. */
+const AGREE_YES = 0.7, AGREE_MAYBE = 0.4;
+function combine(rows) {
+  const logit = (p) => { const q = Math.min(1 - 1e-5, Math.max(1e-5, p)); return Math.log(q / (1 - q)); };
+  return meta.labels.map((l, j) => {
+    const t = meta.thresholds[l], p = 1 / (1 + Math.exp(-rows.reduce((a, r) => a + logit(r[j]), 0) / rows.length));
+    const agree = rows.filter((r) => r[j] >= t).length / rows.length;
+    return { l, p, t, agree, info: COND[l], state: p >= t && agree >= AGREE_YES ? "yes" : p >= t || agree >= AGREE_MAYBE ? "unsure" : "no" };
+  });
+}
+async function runModel(warns, shots = null) {
   const btn = $("btnAnalyse");
   btn.disabled = true;
   setHTML(btn, html`<span class="spinner"></span>Analysing…`);
   try {
     await loadModel();
-    const n = meta.size;
-    const c = document.createElement("canvas");
-    c.width = c.height = n;
-    const g = c.getContext("2d", { willReadFrequently: true });
-    const r = cropRect();
-    g.fillStyle = "#000"; g.fillRect(0, 0, n, n);
-    g.imageSmoothingQuality = "high";
-    g.drawImage(src, r.x, r.y, r.side, r.side, 0, 0, n, n);
-    const px = g.getImageData(0, 0, n, n).data;
-    const data = new Float32Array(3 * n * n);
-    for (let i = 0; i < n * n; i++) for (let ch = 0; ch < 3; ch++)
-      data[ch * n * n + i] = (px[i * 4 + ch] / 255 - meta.mean[ch]) / meta.std[ch];
-    const out = await session.run({ image: new ort.Tensor("float32", data, [1, 3, n, n]) });
-    render(validateProbs(out.probs && out.probs.data, meta.labels.length), warns);
+    render(combine(await scoreViews(shots)), warns, shots ? shots.length : 1);
   } catch (e) {
     if (DEV) console.error(e);
     alert("Could not run the model. Check your internet connection and reload the page.");
@@ -944,33 +1005,38 @@ async function runModel(warns) {
   }
 }
 
-function render(probs, warns) {
-  const rows = meta.labels.map((l, i) => ({ l, p: probs[i], t: meta.thresholds[l], info: COND[l] }));
-  rows.forEach((r) => (r.flag = r.p >= r.t));
+function render(rows, warns, photos) {
+  // conditions the model hasn't been shown to recognise on phone photos are listed, but never counted as a finding
+  const counted = rows.filter((r) => !meta.experimental.includes(r.l));
+  rows.forEach((r) => (r.flag = counted.includes(r) && r.state === "yes"));
   const flagged = rows.filter((r) => r.flag).sort((a, b) => LEVEL_RANK[b.info.level] - LEVEL_RANK[a.info.level] || b.p / b.t - a.p / a.t);
+  const unsure = counted.filter((r) => r.state === "unsure");
+  if (photos === 1) warns = [...warns, "This result comes from a single photo, so it is less reliable than one from the live camera, which uses five."];
   setHTML($("quality"), html`${warns.map((w) => html`<div class="warn">⚠️ ${w}</div>`)}`);
 
   let cls, head, body;
-  if (!flagged.length) {
-    cls = "ok"; head = "No front-of-eye condition flagged";
-    body = "None of the 10 conditions passed its threshold. This is not a guarantee. See an eye doctor if you have symptoms.";
-  } else {
+  if (flagged.length) {
     const top = flagged[0].info.level;
     cls = top === "urgent" ? "urgent" : top === "soon" ? "soon" : "ok";
     head = top === "urgent" ? "Possible corneal infection: see an eye doctor today"
       : top === "soon" ? "Signs worth an eye exam" : "Minor surface findings";
-    body = "Flagged: " + flagged.map((r) => r.info.name).join(", ") + ".";
+    body = "Possible: " + flagged.map((r) => r.info.name).join(", ") + ". This is a prompt to get the eye checked, not a diagnosis. An eye doctor's examination overrides it.";
+  } else if (unsure.length) {
+    cls = "unsure"; head = "Not clear enough to say";
+    body = "The views of this eye gave different answers, so no result is given. Retake the photo in even light with the eye wide open. If you have symptoms, see an eye doctor whatever this says.";
+  } else {
+    cls = "ok"; head = "No sign of infection or pterygium found";
+    body = "This check misses about one in three, so it does not rule them out. Other conditions are not reliably checked. See an eye doctor if you have symptoms.";
   }
-  if (warns.length) body += " Photo quality was low, so retake it and check again before relying on this.";
   if (live.lastSrc === "camera") Sound.say(head + ".", { queue: true });
   $("triage").className = "triage " + cls;
   setHTML($("triage"), html`<h3>${head}</h3><p>${body}</p>`);
 
-  const order = [...rows].sort((a, b) => b.flag - a.flag || b.p / b.t - a.p / a.t);
+  const order = [...rows].sort((a, b) => b.flag - a.flag || counted.includes(b) - counted.includes(a) || b.p / b.t - a.p / a.t);
   const pos = (v) => Math.min(100, 100 * Math.sqrt(v));     // sqrt scale keeps small thresholds visible
   setHTML($("bars"), html`${order.map((r) =>
     html`<div class="bar ${r.flag ? "flag" : ""} ${r.info.level === "urgent" ? "urgent" : ""}">
-      <div class="name">${r.info.name}${r.flag ? " ●" : ""}<br><small>${r.info.blurb}</small></div>
+      <div class="name">${r.info.name}${r.flag ? " ●" : ""}${meta.experimental.includes(r.l) ? html` <em>experimental, not counted</em>` : ""}<br><small>${r.info.blurb}</small></div>
       <div class="val">${(100 * r.p).toFixed(0)}%</div>
       <div class="track"><div class="fill"></div><div class="thr" title="threshold"></div></div>
     </div>`)}`);
@@ -985,13 +1051,13 @@ function render(probs, warns) {
 }
 
 /* ---------------- static content ---------------- */
-setHTML($("condList"), html`${Object.values(COND).map((c) => html`<li><b>${c.name}</b>: ${c.blurb}</li>`)}`);
+setHTML($("condList"), html`${Object.entries(COND).map(([l, c]) => html`<li><b>${c.name}</b>${/^(keratitis|pterygium)$/.test(l) ? "" : " (experimental, not counted)"}: ${c.blurb}</li>`)}`);
 
 (async () => {
   try {
-    meta = validateMeta(await fetchJSON("model/model_meta.json"));
-    const rep = await fetchJSON("model/report.json");
-    const m = rep && rep.stage2_test_phone_sim, s = rep && rep.stage2_test_slitlamp;
+    meta = validateMeta(await fetchJSON("model/model_meta.json?v=3"));
+    const rep = await fetchJSON("model/report.json?v=3");
+    const m = rep && rep.multi_view_test_phone_sim, s = rep && rep.stage2_test_slitlamp;
     if (!m || !s || !m._any_abnormal) throw new Error("report missing sections");
     const f = (v) => (isNum(v, 0, 1) ? v.toFixed(2) : "–");                 // numbers only, never raw text
     const count = (v) => (Number.isInteger(v) && v >= 0 ? v : "–");
@@ -1001,10 +1067,8 @@ setHTML($("condList"), html`${Object.values(COND).map((c) => html`<li><b>${c.nam
     });
     let real = html``;
     try {
-      const rc = await fetchJSON("model/real_phone_check.json");
-      if (Array.isArray(rc) && rc.length && rc.length <= 1000) {
-        real = html`<p class="small"><b>Real smartphone photos (9 images from Li et al. 2025):</b> ${rc.filter((r) => r && r.ok === true).length}/${rc.length} matched the reference label, framed the way this app frames a photo. Corneal infection was caught in 1 of 3, and the healthy eye was wrongly flagged. These photos are tiny (about 150 px), and the model has never been trained on a real phone photo, so treat any result as a prompt to see an eye professional, not as a diagnosis.</p>`;
-      }
+      const rc = await fetchJSON("model/real_phone_check.json?v=3"), pc = (v) => (isNum(v, 0, 1) ? Math.round(100 * v) + "%" : "–");
+      real = html`<p class="small"><b>Real photos from published articles (${count(rc.photos)} eyes, not used in training this model):</b> of ${count(rc.healthy.eyes)} healthy eyes, ${pc(rc.healthy.flagged)} were wrongly flagged and ${pc(rc.healthy.unclear)} came back as not clear. Pterygium was found in ${pc(rc.pterygium.found)} of tries on ${count(rc.pterygium.eyes)} eyes, corneal infection in ${pc(rc.keratitis.found)} of tries on ${count(rc.keratitis.eyes)} eyes. So about one in three is missed: a clear result never rules out disease. This is a small check, not a clinical trial, and earlier results on these photos helped decide which conditions are counted.</p>`;
     } catch (_) {}
     setHTML($("metrics"), html`<table><caption>Held-out test set (${count(rep.n && rep.n.test)} images, eyes not seen in training). Sens/Spec at the app's thresholds, on simulated phone photos.</caption>
       <tr><th>Condition</th><th>n</th><th>AUC slit-lamp</th><th>AUC phone-sim</th><th>Sens</th><th>Spec</th></tr>${rows}
