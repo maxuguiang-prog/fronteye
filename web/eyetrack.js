@@ -379,6 +379,12 @@ const EyeTrack = (() => {
     return out;
   }
   function resetMotion() { prevThumb = null; }
+  /** Overwrite every small working copy of the picture, so nothing of the eye stays behind. */
+  function wipe() {
+    ctx.clearRect(0, 0, N, N); mctx.clearRect(0, 0, M, M);
+    for (const a of [gray, sat, skin, redb, tmp]) a.fill(0);
+    prevThumb = null; resetSearch();
+  }
 
   /** Full quality report for a square region of src. */
   function analyse(src, sx, sy, side, tiles) {
@@ -394,7 +400,7 @@ const EyeTrack = (() => {
     const f = focus(src, sx, sy, side, d);
     return d && d.found ? Math.max(f, 0.22 * focus(src, sx, sy, side, { ...d, r: 1.3 * d.r })) : f;
   }
-  return { eyeFocus, SCORER, collect, collected, N, load, detect, detectMulti, sharpness, glare, focus, analyse, motion, resetMotion, resetSearch };
+  return { wipe, eyeFocus, SCORER, collect, collected, N, load, detect, detectMulti, sharpness, glare, focus, analyse, motion, resetMotion, resetSearch };
 })();
 
 /* Run as a background worker (new Worker("eyetrack.js")): the page sends a small ImageBitmap of each camera
@@ -402,7 +408,7 @@ const EyeTrack = (() => {
 if (typeof document === "undefined" && typeof self !== "undefined" && typeof self.postMessage === "function") {
   self.onmessage = (e) => {
     const { id, bmp, reset } = e.data || {};
-    if (reset) { EyeTrack.resetMotion(); EyeTrack.resetSearch(); }
+    if (reset) EyeTrack.wipe();
     if (!bmp) return;
     let q;
     try {

@@ -136,6 +136,13 @@ footer { text-align: center; color: var(--muted); font-size: 13px; padding: 20px
 .scene .ring { transform-origin: 720px 290px; animation: turn 90s linear infinite; }
 .scene .ring.back { animation-duration: 140s; animation-direction: reverse; }
 @keyframes travel { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+.away .viewer, .away #resultCard { visibility: hidden; }   /* the page is in the background */
+.privacy a { color: inherit; }
+.why { font-size: 14px; opacity: .85; padding-top: 6px; }
+.triage p + .why { margin-top: 2px; }
+.done { color: var(--ok); margin: 6px 0 0; }
+.done[hidden] { display: none; }
+section[id] { scroll-margin-top: 64px; }
 /* phones: menu links tall enough for a thumb, and a header that fits the smallest screens */
 @media (max-width: 760px), (pointer: coarse) {
   .top { padding: 5px 14px; }

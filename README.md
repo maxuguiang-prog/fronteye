@@ -71,7 +71,7 @@ Keep a separate set of phone photos, ideally from different patients, to measure
 - **Voice and beep cues:** "Move closer", "Too close, move back a little", "A little left/right/up/down", "Hold still, focusing",
   "Too dark, turn on the flash", "Perfect, hold still". Beeps speed up and rise in pitch as alignment improves, like a parking sensor.
   Left and right flip for "photographing myself" (rear camera, screen facing away) and for the mirrored front camera.
-- **Auto-capture:** five separate photos, taken within 8 s. For each one the cornea must be about 260 camera pixels wide (the app zooms in up to 3x where the phone allows), sharp, consistently recognised and pass the photo check, and all five must agree on the size of the eye. Nothing is taken just because time has passed. After 15 s without success it says to use the white button.
+- **Auto-capture:** five separate photos, taken within 20 s (three are accepted if five haven't come 7 s after the first, and the result says so). For each one the cornea should be about 260 camera pixels wide (the app zooms in up to 3x where the phone allows). An eye followed for 2.5 s that stays smaller is accepted from 195 px, because many phones can't focus closer. It must also be sharp, consistently recognised and pass the photo check, and all five must agree on the size of the eye. Nothing is taken just because time has passed. A refused photo shows why. If no eye is recognised, it says to use the white button.
   The result is then read out.
 - The torch turns on automatically. 2× zoom is requested where supported, so the phone stays about 10 cm away, where it can focus.
   The app then crops digitally to the model's framing (cornea about 74% of the crop).
@@ -128,6 +128,7 @@ Live at https://fronteye.pages.dev. The site is static: the model runs in the vi
   - **CORS:** Cloudflare's default `Access-Control-Allow-Origin: *` is removed (`! Access-Control-Allow-Origin`), so other websites can't fetch the model or data.
 - **ONNX Runtime** 1.20.1 (MIT licence) is served from `web/ort/`, copied unchanged from the npm package `onnxruntime-web`. No outside code runs on the page.
 - **Debug features** are off in production. The `?demo=` fake camera and the voice-cue log only work on `localhost`.
+- **Eye photos** stay in memory. `clearPhotos()` empties every copy when the visitor deletes them, cancels, starts again, closes the page or leaves the photo untouched for 5 minutes. The camera stops if the page goes to the background. "Get ready for offline" downloads the model so visitors can run the whole check in airplane mode.
 - **Uploads:** only JPEG, PNG, WebP and HEIC, up to 30 MB. Photos over 4096 px are scaled down. Nothing is uploaded anywhere; the photo stays in the browser.
 - **Not in the repo** (see `.gitignore`): the SLID dataset and every derived image, training checkpoints, the certificates, and local tool settings.
 

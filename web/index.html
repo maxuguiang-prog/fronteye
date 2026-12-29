@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1b1a24">
 <title>FrontEye — smartphone front-of-eye screening</title>
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <div class="scene" aria-hidden="true">
@@ -38,7 +38,7 @@
     <p class="lede">A flashlight photo of the <strong>front of the eye</strong>, checked on your phone for signs of
       corneal infection (keratitis or ulcer) and pterygium. Other surface conditions are shown as experimental scores only.
       It doesn't look at the retina, and it doesn't replace an eye doctor.</p>
-    <p class="privacy">🔒 The photo is analysed on this device. Nothing is uploaded.</p>
+    <p class="privacy">🔒 Your eye photos never leave this phone. <a href="#privacy">How to check that yourself</a></p>
   </section>
 
   <section id="capture" class="card">
@@ -51,8 +51,10 @@
     </ol>
     <div class="buttons">
       <button id="btnCamera" class="primary">Open camera</button>
-      <label class="secondary file">Upload photo<input id="file" type="file" accept="image/*"></label>
+      <label class="secondary file">Choose photo<input id="file" type="file" accept="image/*"></label>
     </div>
+    <p class="small">The camera starts only when you tap, takes the photos by itself, then switches off. You can still see an eye doctor without using this.</p>
+    <p id="deleted" class="done" role="status" hidden>✓ Photos and result deleted from this page.</p>
 
     <div id="camWrap" hidden>
       <div class="camtools">
@@ -110,15 +112,43 @@
       <summary>What should I do?</summary>
       <div id="adviceBody"></div>
     </details>
+    <div class="buttons"><button id="btnDelete" class="secondary">Delete photo and result</button></div>
+    <p class="small" id="photoNote" role="status"></p>
     <p class="disclaimer">FrontEye is a research prototype screening aid. It is <b>not a diagnosis</b> and is not a
       cleared medical device. A normal result does not rule out disease. If your eye is painful, red, light-sensitive,
       has a discharge or your vision is blurred, <b>see an eye doctor today</b>, whatever this says.</p>
   </section>
 
+  <section id="privacy" class="card">
+    <h2>Your eye photos stay private</h2>
+    <ul class="tips">
+      <li><b>Not sent:</b> the check runs on your phone. This page has no upload feature, and its security rules stop it contacting any other website.</li>
+      <li><b>Not saved:</b> photos are never put in your gallery or stored by this page. They are cleared when you delete them, close the page, or leave them untouched for 5 minutes. A photo you chose from your gallery stays in your gallery.</li>
+      <li><b>Not filmed in the background:</b> the camera switches off after the photos, and if you leave the page.</li>
+      <li><b>No retina pictures:</b> only the front of the eye is photographed.</li>
+      <li><b>What the website does see:</b> like any site, our host (Cloudflare) sees your internet address when the page loads. It doesn't see your photos or your result.</li>
+    </ul>
+    <h3>Check it yourself</h3>
+    <p class="small">Do the whole check with the internet off. If photos had to be sent somewhere, it couldn't work.</p>
+    <div class="buttons"><button id="btnOffline" class="secondary">Get ready for offline</button></div>
+    <p class="small" id="offlineNote" role="status"></p>
+  </section>
+
+  <section id="trust" class="card">
+    <h2>How far to trust a result</h2>
+    <ul class="tips">
+      <li><b>It misses problems.</b> In a small test on real photos it found about 6 in 10 corneal infections and 6 in 10 pterygia (11 eyes of each).</li>
+      <li><b>False alarms:</b> none of the 13 healthy eyes in that test was flagged. That is too few to promise it for yours.</li>
+      <li><b>It says when it isn't sure.</b> If your photos disagree, you get "not clear" instead of a guess.</li>
+      <li><b>It is a research prototype.</b> It has not been tested in a clinical trial or approved as a medical device.</li>
+      <li><b>Symptoms come first.</b> With pain, light sensitivity, a white spot or blurred vision, see an eye doctor today, whatever this says.</li>
+    </ul>
+  </section>
+
   <section id="how" class="card">
     <h2>How it works</h2>
     <div class="steps">
-      <div><span>1</span>Your phone takes five photos. Each must be close enough, sharp and well lit, and all must agree on where the eye is.</div>
+      <div><span>1</span>Your phone takes five photos (at least three if it is hard to hold still). Each must be close enough, sharp and well lit, and all must agree on where the eye is.</div>
       <div><span>2</span>A small neural network (MobileNetV3, 17 MB, downloaded once) scores 10 front-of-eye conditions on the phone itself.</div>
       <div><span>3</span>A condition is reported only if the photos agree. If they don't, the answer is "not clear" instead of a guess.</div>
     </div>
@@ -144,7 +174,7 @@
 <footer>FrontEye research prototype · not for clinical use</footer>
 
 <script src="ort/ort.wasm.min.js?v=1"></script>
-<script src="eyetrack.js?v=9"></script>
-<script src="app.js?v=13"></script>
+<script src="eyetrack.js?v=10"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
