@@ -25,15 +25,48 @@ GitHub Action runs `python tools/sri.py --check` and fails when the pins are sta
 
 ## Stopping the source from being changed without authorization
 SRI protects individual files **while `index.html` itself is intact**. Anyone who can change the repository
-or the Cloudflare account can rewrite `index.html` and the pins together, so the real controls are:
+or the Cloudflare account can rewrite `index.html` and the pins together, so the real controls live in the
+GitHub and Cloudflare account settings below. These need repository admin and Cloudflare owner access.
 
-- **GitHub branch protection on `main`** (Settings > Branches): require a pull request, require review from
-  Code Owners, require the `integrity` status check to pass, require signed commits, and forbid force-pushes
-  and deletions. Restrict who can push.
-- **Cloudflare account**: turn on two-factor authentication, limit who can edit the Pages project, and keep
-  the production branch set to `main` so only reviewed commits deploy.
-- Keep the sign-in password strong: the edge filter (`functions/_middleware.js`) slows guessing with a delay
-  but, on the free plan, has no lockout.
+> **Note:** once `main` is protected, nobody (including automation) can push straight to it. Changes go to a
+> branch, then a pull request you review and merge, and the merge is what deploys. That is the point.
+
+### 1. GitHub — protect the `main` branch
+1. Go to `github.com/maxuguiang-prog/fronteye` > **Settings**.
+2. Left sidebar > **Branches** (under "Code and automation").
+3. Under "Branch protection rules," click **Add branch protection rule**.
+4. **Branch name pattern:** `main`
+5. Tick:
+   - **Require a pull request before merging**
+     - **Require review from Code Owners** (uses the `CODEOWNERS` file in this repo).
+     - "Require approvals" needs a second person; if you are solo, leave the approval count at 0 — requiring a
+       PR alone still forces every change through a PR you merge yourself.
+   - **Require status checks to pass before merging** > **Require branches to be up to date**, then add the
+     checks **`integrity`** (the code-pin check) and **`Cloudflare Pages`** (the deploy check).
+   - **Require conversation resolution before merging** (optional).
+   - **Do not allow bypassing the above settings** (optional, strong — applies the rules to admins too).
+6. Leave **Allow force pushes** and **Allow deletions** unchecked.
+7. **Create** / **Save changes**.
+8. Skip **Require signed commits** unless you have set up commit signing — it blocks every unsigned push.
+
+### 2. GitHub — account two-factor authentication
+1. Profile photo (top-right) > **Settings** > **Password and authentication**.
+2. Under **Two-factor authentication**, **Enable** it; choose an authenticator app (recommended).
+3. Save the recovery codes in a password manager.
+
+### 3. Cloudflare — account two-factor authentication
+1. `dash.cloudflare.com` > profile icon (top-right) > **My Profile** > **Authentication** tab.
+2. Under **Two-Factor Authentication**, **Enable** > **Authenticator app (TOTP)**; save the backup codes.
+
+### 4. Cloudflare — lock the deploy source
+1. **Workers & Pages** > open the **fronteye** project > **Settings** > **Builds & deployments**.
+2. Confirm **Production branch** is **`main`**, so only reviewed, merged commits deploy.
+
+Keep the sign-in password strong: the edge filter (`functions/_middleware.js`) slows guessing with a delay
+but, on the free plan, has no lockout.
+
+With all four in place the chain is: a change needs a PR you merge > the `integrity` check confirms the pins
+match the files > Cloudflare deploys only `main` > the browser refuses any file that does not match its pin.
 
 ## Known residuals
 - `ort/ort-wasm-simd-threaded.mjs` is loaded by the (pinned) ORT script and is not separately pinned.
