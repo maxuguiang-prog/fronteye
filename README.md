@@ -1,11 +1,60 @@
-# FrontEye: smartphone front-of-eye screening (research prototype)
+# FrontEye — private, on-device eye screening on your phone
 
-Flashlight photos of the eye surface are classified **on the phone** to flag corneal infection
-(keratitis / ulcer) before it scars, plus corneal scar, cataract, pterygium, pinguecula, red eye,
-subconjunctival haemorrhage, growths or pigmented spots, corneal dystrophy and lens implant or dislocation.
-It doesn't look at the retina.
+**FrontEye takes flashlight photos of the front of the eye and checks them for signs of corneal
+infection and pterygium — entirely on the phone, with no server and no upload.** It is a research
+prototype exploring low-cost eye screening for places where an eye doctor is hard to reach.
 
-> Not a medical device. It is a screening aid for research only. A normal result does not rule out disease.
+### ▶️ Try the live demo (nothing to install): **https://fronteye.pages.dev/demo**
+
+[![FrontEye demo](assets/demo.png)](https://fronteye.pages.dev/demo)
+
+> ⚠️ **Research prototype — not a medical device and not a diagnosis.** A normal result does not rule
+> out disease. Always see an eye-care professional about your own eyes.
+
+## What it does
+- Flags **corneal infection (keratitis / ulcer)** before it scars, and **pterygium** — the two
+  conditions the model is validated on.
+- Shows eight more conditions (cataract, corneal scar, red eye, and others) as *experimental*,
+  never counted as a finding.
+- Looks at the eye **surface** (cornea, conjunctiva, lens) — not the retina.
+
+## Why it's different
+- **Private by design.** The AI runs in your browser with ONNX Runtime (WebAssembly); photos never
+  leave the device, and it works offline after the first load.
+- **Automatic capture.** It finds the eye, guides you by voice, and takes the sharpest photos itself —
+  including a **selfie mode** that flashes the screen white to light the eye (the front camera has no flash).
+- **Tamper-resistant.** Every script is pinned with Subresource Integrity and the model is hash-checked,
+  so altered code will not run. See [`SECURITY.md`](SECURITY.md).
+
+## How it works
+1. A lightweight detector centres on the cornea in the live camera or an uploaded photo.
+2. A **MobileNetV3** network scores each photo from several framings.
+3. The views are averaged; a condition is reported only when most views agree and it clears a
+   per-condition threshold.
+
+<p align="center"><img src="assets/app-result.png" alt="FrontEye result screen" width="340"></p>
+
+## Status & what I'm looking for
+FrontEye is an early prototype. The model is trained mostly on slit-lamp images adapted to look like
+phone photos and validated on a small set of real phone photos (see results below), so treat it as a
+proof of concept, not a finished tool.
+
+**I'm looking for ophthalmologists and optometrists** to help validate it on real phone photos, and for
+feedback from builders and researchers. Please [open an issue](../../issues) if you'd like to help.
+
+## Tech stack
+Vanilla **HTML / CSS / JavaScript** (no framework, no build step) · **ONNX Runtime Web** (WebAssembly) ·
+**MobileNetV3** trained in PyTorch and exported to ONNX · **Cloudflare Pages** with a Pages Function for
+the password gate. No backend and no database — everything runs on the device.
+
+## License & credits
+Sample photos in `web/samples/` are from Frontiers in Psychology (article 759229), CC BY 4.0. The code
+has no open-source license yet; add one before others reuse it.
+
+---
+
+## Development & technical notes
+The rest of this document is implementation detail for working on the project.
 
 ## Layout
 | Path | What |
