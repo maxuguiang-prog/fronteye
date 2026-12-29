@@ -310,6 +310,8 @@ const HOLD_MS = 600;              // keep following the eye this long when a sha
 const STEADY_MS = 500;            // how long the picture must be calm before directions resume
 const SHAKE = 14;                 // picture change (0-255) above which the phone is moving too fast to judge
 const FOCUS_MIN_LIVE = 16, FOCUS_BLOCK = 12, FOCUS_WARN = 25;
+const SHAKE_COACH_MS = 2500;      // after this long fighting shake with an eye in view, show how to steady the phone
+const STRUGGLE_MS = 11000;        // after this long with an eye in view but no clean set, settle for the sharpest single photo
 const live = { facing: "environment", self: true, best: null, timer: 0, prevCue: "", stable: 0, torch: false, torchCap: false, lastSrc: "camera",
   sess: 0, bitmapErrors: 0, busy: false, busySince: 0, lastAt: 0, lastFrameAt: 0, seen: null, seenAt: 0, guideSince: 0, restarts: 0, watchdog: 0 };
 const workCanvas = document.createElement("canvas");
@@ -376,7 +378,7 @@ async function startCamera() {
 }
 function resetTracking() {
   dropBest();
-  Object.assign(live, { recent: [], votes: [], shots: [], firstShotAt: 0, smallMs: 0, refused: null, zoomAt: 0, rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, openedAt: performance.now(), inView: 0, nearView: 0, maybeView: 0, copying: false, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
+  Object.assign(live, { recent: [], votes: [], shots: [], firstShotAt: 0, smallMs: 0, refused: null, shakeMs: 0, eyeSince: 0, zoomAt: 0, rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, openedAt: performance.now(), inView: 0, nearView: 0, maybeView: 0, copying: false, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
     lastAt: performance.now(), lastFrameAt: performance.now() });
   const t = getTracker();
   if (t) t.postMessage({ reset: true }); else { EyeTrack.resetMotion(); EyeTrack.resetSearch(); }
@@ -555,6 +557,10 @@ function onReading(raw, sess) {
   const now = performance.now(), dt = Math.min(700, now - live.lastAt);
   live.lastAt = now;
   const shaking = raw.motion > SHAKE;
+  // time spent fighting shake or motion-blur while an eye is in front of the camera, for coaching and a last-resort capture
+  const blurred = raw.found && raw.focus < FOCUS_WARN;
+  live.shakeMs = (shaking || blurred) && (raw.found || live.seen) ? (live.shakeMs || 0) + dt : 0;
+  if (raw.found) live.eyeSince = live.eyeSince || now; else if (!live.seen || now - live.seenAt > 1500) live.eyeSince = 0;
   let q = raw;
   if (q.found) {
     // smooth small movements so the circle and the directions don't jitter; follow big jumps at once
@@ -582,9 +588,16 @@ function onReading(raw, sess) {
     cue = { k: "tap", lvl: 0, text: "Tap the white button" };
   // probably an eye, held in the middle, but not certain: ask for stillness instead of "Find the eye"
   if (!q.found && live.maybeView > 400) cue = { k: "steady", lvl: 2, prog: 0.5, text: "Hold still" };
+  // persistent shake with an eye in view: tell the user HOW to hold still, on screen (the voice stays the recorded word)
+  if (/^(steady|focus)$/.test(cue.k) && live.shakeMs > SHAKE_COACH_MS)
+    cue = { ...cue, coach: "Rest the phone hand on your cheek, or tap the white button" };
   drawOverlay(lost ? { ...live.seen, faded: true } : q, cue);
   $("camGuide").className = "guide l" + cue.lvl;
   if (live.paused) return;                               // the picture is frozen: readings of it mean nothing
+  // a shaky hand that never gives a clean set: once an eye has been in view a while and one sharp frame exists, take it alone
+  if (live.shots.length < SHOTS_MIN && live.best && live.best.focus >= FOCUS_MIN_LIVE && live.eyeSince && now - live.eyeSince > STRUGGLE_MS) {
+    captureBest(); return;   // the photo check still refuses one that is too blurry; a slightly soft one is warned
+  }
   if (due && captureBest(now)) return;
   // A cue is used once it holds for two readings in a row (about a tenth of a second). The word on screen and the
   // spoken word change at the same moment, so they always match.
@@ -617,10 +630,10 @@ const REFUSED = { blur: "That one was blurred. Trying again", far: "A little clo
 function setCue(cue) {
   const no = live.refused && stream && performance.now() - live.refused.at < 1500 && REFUSED[live.refused.k];
   if (no && cue.k !== "taken") { $("cueText").textContent = cue.text; $("cueSub").textContent = no; live.cueShots = -1; return; }
-  if ($("cueText").textContent === cue.text && live.cueShots === (live.shots || []).length) return;
+  if ($("cueText").textContent === cue.text && live.cueShots === (live.shots || []).length && $("cueSub").textContent === (cue.coach || $("cueSub").textContent)) return;
   live.cueShots = (live.shots || []).length;
   $("cueText").textContent = cue.text;
-  $("cueSub").textContent = live.shots && live.shots.length && !/^(move-|closer|back|stuck|taken)/.test(cue.k) ? `Photo ${Math.min(SHOTS, live.shots.length + 1)} of ${SHOTS}` : /^(move-|closer|back|stuck)/.test(cue.k) ? "Move the phone" : "";
+  $("cueSub").textContent = cue.coach ? cue.coach : live.shots && live.shots.length && !/^(move-|closer|back|stuck|taken)/.test(cue.k) ? `Photo ${Math.min(SHOTS, live.shots.length + 1)} of ${SHOTS}` : /^(move-|closer|back|stuck)/.test(cue.k) ? "Move the phone" : "";
 }
 /** Flash on as soon as an eye is seen (or when it's too dark to see), so nobody waits for it later. Off again the moment the photo is taken. */
 function torchFor(cue, q, now) {
