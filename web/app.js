@@ -477,6 +477,16 @@ $("btnWho").onclick = () => {
 };
 $("btnFlip").onclick = () => { live.facing = live.facing === "environment" ? "user" : "environment"; startCamera(); };
 $("btnShoot").onclick = () => {
+  // selfie camera has no flashlight: flash the screen white, let the exposure settle, then take the lit frame
+  if (selfieMode() && !live.flashing) {
+    startFlash(performance.now());
+    setTimeout(() => {
+      if (!stream) return void stopFlash();
+      if (live.best && live.best.focus >= FOCUS_BLOCK) captureBest();
+      else { const v = $("video"); finishCapture(grab(v, viewSquare(v)), null); }
+    }, FLASH_SETTLE + 160);
+    return;
+  }
   // pressing the button shakes the phone, so prefer the sharpest frame from the last moments
   if (live.best && live.best.focus >= FOCUS_BLOCK) return void captureBest();
   const v = $("video"); const sq = viewSquare(v); finishCapture(grab(v, sq), null);
