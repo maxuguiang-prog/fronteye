@@ -1,24 +1,32 @@
-:root { --ink: #102624; --muted: #536765; --line: #b9c7c4; --teal: #0f6e6a; --deep: #0f3b3a; --urgent: #b42318; }
+:root { color-scheme: dark; --ink: #ecebf3; --muted: #aeabc0; --line: #6f6b85; --teal: #5cecb4; --deep: #14131b; --urgent: #ff9c92; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: 2fr 3fr;
-  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: #fff; }
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: #1b1a24; }
 main { display: flex; justify-content: center; align-items: center; padding: 48px 24px; }
 .panel { width: 100%; max-width: 380px; }
-.logo { display: block; width: 48px; height: 48px; margin: 0 auto 16px; border-radius: 50%;
-  background: radial-gradient(circle, var(--deep) 0 24%, #7fd3c8 25% 60%, var(--teal) 61% 100%); }
-h1 { margin: 0; text-align: center; font-size: 30px; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; }
+/* The eye mark: the iris turns on the spot, the pupil and its glint stay still. */
+.logo { position: relative; flex: none; border-radius: 50%; background: #eafff2; }
+.logo::before, .logo::after { content: ""; position: absolute; border-radius: 50%; }
+.logo::before { inset: 9%; background: conic-gradient(#28d997 0 14%, #14513f 0 25%, #9af5cd 0 39%, #14513f 0 50%, #28d997 0 64%, #14513f 0 75%, #28d997 0 89%, #14513f 0);
+  animation: turn 9s linear infinite; }
+.logo::after { inset: 31%; background: radial-gradient(circle at 34% 30%, #fff 0 17%, #14131b 22%); }
+@keyframes turn { to { transform: rotate(360deg); } }
+.logo { display: block; width: 56px; height: 56px; margin: 0 auto 16px; }
+h1 { margin: 0; text-align: center; font-size: 30px; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; color: #c5ffd6; }
 .sub { margin: 6px 0 44px; text-align: center; font-size: 15px; color: var(--muted); }
 .row { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--muted); }
 #show { font: inherit; color: var(--teal); background: none; border: 0; padding: 8px 0 8px 16px; cursor: pointer; }
 label { padding: 8px 0; }
-#password { width: 100%; height: 48px; padding: 0 14px; font: inherit; color: inherit; background: #fff; border: 1px solid var(--line); border-radius: 4px; }
+#password { width: 100%; height: 48px; padding: 0 14px; font: inherit; color: inherit; background: #24222f; border: 1px solid var(--line); border-radius: 4px; }
 #password[aria-invalid] { border-color: var(--urgent); }
 .error { min-height: 24px; margin: 6px 0 14px; font-size: 14px; color: var(--urgent); }
-.go { width: 100%; height: 48px; font: inherit; font-weight: 600; color: #fff; background: var(--teal); border: 0; border-radius: 4px; cursor: pointer; }
-.go:hover { background: var(--deep); }
+.go { width: 100%; height: 48px; font: inherit; font-weight: 600; color: var(--deep); background: var(--teal); border: 0; cursor: pointer;
+  clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 12px 100%, 0 50%); }
+.go:hover { background: #c5ffd6; }
 .go span { margin-left: 10px; }
 :focus-visible { outline: 3px solid #7fd3c8; outline-offset: 2px; }
+.go:focus-visible { outline-color: var(--deep); outline-offset: -6px; }
 .note { margin: 28px 0 0; text-align: center; font-size: 14px; color: var(--muted); }
 .note.small { margin-top: 4px; font-size: 13px; }
 .art { display: flex; align-items: center; justify-content: center; background: var(--deep); overflow: hidden; }
@@ -28,3 +36,4 @@ label { padding: 8px 0; }
   .art { display: none; }
   main { align-items: flex-start; padding-top: 72px; }
 }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
