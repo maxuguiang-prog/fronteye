@@ -158,3 +158,8 @@ body.selfie-lamp { background: #eef3f5; }
 body.selfie-lamp main > *:not(#capture), body.selfie-lamp .top, body.selfie-lamp footer { visibility: hidden; }
 body.selfie-lamp #capture { background: #fff; box-shadow: 0 0 0 100vmax #fff; border-color: #fff; }
 body.selfie-lamp .camtools, body.selfie-lamp .hint, body.selfie-lamp #capture > h2, body.selfie-lamp .tips, body.selfie-lamp .buttons { color: #102624; }
+
+/* Selfie screen flash: the whole screen turns white at the capture moment to light the eye. */
+#screenFlash { position: fixed; inset: 0; z-index: 9999; background: #fff; display: flex; align-items: center; justify-content: center; }
+#screenFlash span { color: #0b1f1d; font-weight: 700; font-size: 1.15rem; }
+#screenFlash[hidden] { display: none; }

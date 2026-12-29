@@ -90,7 +90,7 @@ Keep a separate set of phone photos, ideally from different patients, to measure
 ## Selfie (front camera)
 The "Switch camera" button (now labelled "Selfie camera" / "Rear camera") turns the front camera on. The tracking,
 auto-capture and mirroring all work on it, but the front camera has **no flashlight**, so the app floods the screen
-white as a makeshift light (`body.selfie-lamp`) and the result carries a *less reliable* warning. The eye check was
+white as a steady light (`body.selfie-lamp`), and at the capture moment the **whole screen flashes white** (`#screenFlash`) to act as a flash: it drops the buffered frame, waits ~380 ms for the camera to expose to the bright screen, then takes the lit frames. The result carries a *less reliable* warning that names the screen flash. The eye check was
 built and validated for the **rear camera with the flashlight on**; selfie mode is a convenience, not the accurate
 path. The same no-flash warning also appears on a rear-camera photo when the phone's torch wouldn't turn on.
 

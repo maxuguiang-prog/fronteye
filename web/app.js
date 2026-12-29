@@ -327,6 +327,7 @@ const HOLD_MS = 600;              // keep following the eye this long when a sha
 const STEADY_MS = 500;            // how long the picture must be calm before directions resume
 const SHAKE = 14;                 // picture change (0-255) above which the phone is moving too fast to judge
 const FOCUS_MIN_LIVE = 16, FOCUS_BLOCK = 12, FOCUS_WARN = 25;
+const FLASH_SETTLE = 380, FLASH_MAX = 5000;  // selfie screen-flash: settle the exposure, then a max burst length
 const SHAKE_COACH_MS = 2500;      // after this long fighting shake with an eye in view, show how to steady the phone
 const STRUGGLE_MS = 11000;        // after this long with an eye in view but no clean set, settle for the sharpest single photo
 const live = { facing: "environment", self: true, best: null, timer: 0, prevCue: "", stable: 0, torch: false, torchCap: false, lastSrc: "camera",
@@ -401,7 +402,7 @@ async function startCamera() {
 }
 function resetTracking() {
   dropBest();
-  Object.assign(live, { recent: [], votes: [], shots: [], firstShotAt: 0, smallMs: 0, refused: null, shakeMs: 0, eyeSince: 0, flashFired: false, zoomAt: 0, rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, openedAt: performance.now(), inView: 0, nearView: 0, maybeView: 0, copying: false, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
+  Object.assign(live, { recent: [], votes: [], shots: [], firstShotAt: 0, smallMs: 0, refused: null, shakeMs: 0, eyeSince: 0, flashFired: false, flashing: false, usedScreenFlash: false, zoomAt: 0, rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, openedAt: performance.now(), inView: 0, nearView: 0, maybeView: 0, copying: false, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
     lastAt: performance.now(), lastFrameAt: performance.now() });
   const t = getTracker();
   if (t) t.postMessage({ reset: true }); else { EyeTrack.resetMotion(); EyeTrack.resetSearch(); }
@@ -459,6 +460,7 @@ function stopCamera(hide = true) {
   stream = null;
   document.body.classList.remove("selfie-lamp");
   $("selfieNote").hidden = true;
+  stopFlash();
   if (hide) { $("camWrap").hidden = true; Sound.stop(); }
 }
 $("btnCloseCam").onclick = () => { stopCamera(); clearPhotos(); };
@@ -620,6 +622,15 @@ function onReading(raw, sess) {
   drawOverlay(lost ? { ...live.seen, faded: true } : q, cue);
   $("camGuide").className = "guide l" + cue.lvl;
   if (live.paused) return;                               // the picture is frozen: readings of it mean nothing
+  // selfie camera: flood the screen white at the capture moment to light the eye, then let the exposure settle before taking
+  if (selfieMode()) {
+    const wantFlash = due || (live.best && live.best.focus >= FOCUS_WARN && eyeSure());
+    if (wantFlash && !live.flashing) { startFlash(now); return; }
+    if (live.flashing) {
+      if (now - live.flashOnAt < FLASH_SETTLE) return;      // wait for the camera to expose to the bright screen
+      if (now - live.flashOnAt > FLASH_MAX && live.shots.length < SHOTS_MIN) { stopFlash(); dropBest(); live.inView = live.nearView = live.maybeView = 0; return; }
+    }
+  }
   // a shaky hand that never gives a clean set: once an eye has been in view a while and one sharp frame exists, take it alone
   if (live.shots.length < SHOTS_MIN && live.best && live.best.focus >= FOCUS_MIN_LIVE && live.eyeSince && now - live.eyeSince > STRUGGLE_MS) {
     captureBest(); return;   // the photo check still refuses one that is too blurry; a slightly soft one is warned
@@ -736,6 +747,10 @@ function keepBest(q, now) {
   createImageBitmap(v, sq.x, sq.y, sq.s, sq.s, { resizeWidth: out, resizeHeight: out, resizeQuality: "high" })
     .catch(() => grab(v, sq)).then(done).catch(() => { live.copying = false; });
 }
+function selfieMode() { return live.facing === "user"; }
+// The front camera has no flashlight. Brighten the whole screen white so its light reflects off the eye, acting as a flash.
+function startFlash(now) { live.flashing = true; live.flashOnAt = now; live.usedScreenFlash = true; dropBest(); $("screenFlash").hidden = false; }
+function stopFlash() { if (!live.flashing) return; live.flashing = false; $("screenFlash").hidden = true; }
 function dropBest() {
   if (live.best && live.best.img.close) live.best.img.close();
   live.best = null;
@@ -845,6 +860,7 @@ function blank(c) { if (c && c.close) c.close(); else if (c && c.getContext) c.w
 function clearPhotos(keepResult = false) {
   job++;
   clearTimeout(photoTimer);
+  stopFlash();
   dropBest();
   (live.shots || []).forEach((s) => blank(s.canvas));
   live.shots = []; live.seen = null;
@@ -1119,7 +1135,9 @@ function render(rows, warns, photos, views = 1) {
   const flagged = rows.filter((r) => r.flag).sort((a, b) => LEVEL_RANK[b.info.level] - LEVEL_RANK[a.info.level] || b.p / b.t - a.p / a.t);
   const unsure = counted.filter((r) => r.state === "unsure");
   if (photos === 1) warns = [...warns, "This result comes from a single photo, so it is less reliable than one from the live camera, which uses five."];
-  if (live.lastSrc === "camera" && !live.flashFired) warns = [...warns, "Taken without the flash (selfie camera, or the flashlight would not turn on), so it is less reliable. For the most accurate check, use the rear camera with the flashlight on."];
+  if (live.lastSrc === "camera" && !live.flashFired) warns = [...warns, live.usedScreenFlash
+    ? "Lit by the selfie screen flash, which is softer than a real flashlight, so this is less reliable. For the most accurate check, use the rear camera with the flashlight on."
+    : "Taken without the flash (the flashlight would not turn on), so it is less reliable. For the most accurate check, use the rear camera with the flashlight on."];
   else if (photos < SHOTS) warns = [...warns, `This result comes from ${photos} photos instead of ${SHOTS}, so it is less reliable. Retake it if you can.`];
   setHTML($("quality"), html`${warns.map((w) => html`<div class="warn">⚠️ ${w}</div>`)}`);
 
