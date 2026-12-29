@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>FrontEye — demo</title>
+  <link rel="stylesheet" href="demo.css?v=1">
+</head>
+<body>
+  <main class="wrap">
+    <header class="hd">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>FrontEye</h1>
+        <p class="tag">On-device AI front-of-eye screening — interactive demo</p>
+      </div>
+    </header>
+
+    <div class="banner" role="note">
+      <strong>Research prototype — not a medical device and not a diagnosis.</strong>
+      These are sample photographs, not your eye. The screening runs entirely on the device, in the browser.
+      Always see an eye-care professional about your own eyes.
+    </div>
+
+    <section class="pick">
+      <h2>Pick a sample eye</h2>
+      <p class="sub">The same model used in the app analyses the photo and estimates a few conditions. Results below are the model's real output on these two photos.</p>
+      <div id="gallery" class="gallery"></div>
+    </section>
+
+    <section id="panel" class="panel" hidden>
+      <div class="shot"><img id="shotImg" alt="Selected sample eye"></div>
+      <div class="out">
+        <div id="verdict" class="verdict"></div>
+        <p id="why" class="why"></p>
+        <div id="bars" class="bars"></div>
+        <p class="note" id="expNote"></p>
+      </div>
+    </section>
+
+    <section class="how">
+      <h2>How it works</h2>
+      <ul>
+        <li><b>Runs on your device.</b> A small convolutional network (MobileNetV3) runs in the browser with ONNX Runtime (WebAssembly). Photos never leave the phone — there is no server that sees the eye.</li>
+        <li><b>Finds the eye, then judges it.</b> A lightweight detector centres on the cornea; the model then scores each photo from several framings and combines them.</li>
+        <li><b>Two conditions are "counted."</b> Corneal infection (keratitis) and pterygium are the two the model was validated on; eight more are shown as <em>experimental</em> and never counted as a finding.</li>
+        <li><b>It is a prompt, not a diagnosis.</b> A positive result means "worth getting this eye checked," and it misses cases, so a negative never rules anything out.</li>
+      </ul>
+    </section>
+
+    <section class="cta">
+      <h2>About this project</h2>
+      <p>FrontEye is an open research prototype exploring private, phone-based eye screening for places where an
+         eye doctor is hard to reach. It is <b>looking for ophthalmologists and optometrists</b> to help validate it,
+         and for feedback from builders and researchers.</p>
+      <p class="links">
+        <a id="repo" href="https://github.com/maxuguiang-prog/fronteye" rel="noopener">Source on GitHub</a>
+      </p>
+    </section>
+
+    <footer class="ft">
+      <p>Sample photographs: Frontiers in Psychology (article 759229), CC BY 4.0. Not affiliated with any clinic.
+         This page makes no diagnostic claim.</p>
+    </footer>
+  </main>
+  <script src="demo.js?v=1" integrity="sha384-5Cb/vraoWWxgdAVImCgGnr1LlS/71LBNIoOIQy1un40Cnumh8n7rTP12kmI5ffDd" crossorigin="anonymous"></script>
+</body>
+</html>

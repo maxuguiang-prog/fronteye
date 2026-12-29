@@ -60,6 +60,9 @@ async function sha256Hex(text) {
 const COOKIE = "__Host-fronteye";                    // __Host-: this exact site only, HTTPS only
 const SESSION_S = 12 * 3600, MAX_FORM = 1024;
 const OPEN_PATHS = ["/login", "/login.html", "/login.css", "/login.js", "/login-art.svg"];   // what the sign-in page needs
+// The public demo (sample photos, precomputed results) is reachable without the password. It never serves the
+// real tool's code or model, so the gate still protects the screening app itself.
+const PUBLIC_DEMO = (p) => p === "/demo" || p === "/demo.html" || p === "/demo.js" || p === "/demo.css" || p.startsWith("/samples/");
 
 /** Signature of a session's end time. The key comes from the password hash, so a new password ends every session. */
 async function sign(expires, secret) {
@@ -138,6 +141,7 @@ export async function check(request, env = {}) {
     const expires = Math.floor(Date.now() / 1000) + SESSION_S;
     return redirect("/", cookie(`${expires}.${await sign(expires, want)}`, SESSION_S));
   }
+  if (PUBLIC_DEMO(path)) return null;                 // the public demo is open even when the app is gated
   const ok = await signedIn(request, want);
   if (OPEN_PATHS.includes(path)) return ok && /^\/login(\.html)?$/.test(path) ? redirect("/") : null;
   if (!ok) return path === "/" || path === "/index.html" ? redirect("/login") : deny(401, "Sign in required");

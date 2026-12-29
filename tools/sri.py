@@ -19,7 +19,7 @@ def sha256(p): return "sha256-" + base64.b64encode(hashlib.sha256(rd(p)).digest(
 # raw-byte assets app.js verifies itself, keyed by the exact fetch path in app.js
 BIN = {"model/model.onnx?v=3": "model/model.onnx", "ort/ort-wasm-simd-threaded.wasm": "ort/ort-wasm-simd-threaded.wasm"}
 # <script> files that get an SRI attribute, by the basename in the src=
-SCRIPTS = ["ort.wasm.min.js", "eyetrack.js", "app.js", "login.js"]
+SCRIPTS = ["ort.wasm.min.js", "eyetrack.js", "app.js", "login.js", "demo.js"]
 
 def integrity_block():
     items = ",\n".join(f'  "{k}": "{sha256(v)}"' for k, v in BIN.items())
@@ -48,7 +48,7 @@ def main():
     if new_app != orig_app and not check:
         open(app_p, "w", encoding="utf-8").write(new_app)
     files = {app_p: new_app}
-    for h in ("index.html", "login.html"):
+    for h in ("index.html", "login.html", "demo.html"):
         p = os.path.join(WEB, h)
         files[p] = add_sri(open(p, encoding="utf-8").read())
     changed = [os.path.basename(p) for p, t in files.items() if t != open(p, encoding="utf-8").read()]
