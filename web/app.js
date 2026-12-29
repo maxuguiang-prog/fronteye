@@ -314,7 +314,7 @@ const live = { facing: "environment", self: true, best: null, timer: 0, prevCue:
   sess: 0, bitmapErrors: 0, busy: false, busySince: 0, lastAt: 0, lastFrameAt: 0, seen: null, seenAt: 0, guideSince: 0, restarts: 0, watchdog: 0 };
 const workCanvas = document.createElement("canvas");
 workCanvas.width = workCanvas.height = WORK;
-const EYE_WORKER = "eyetrack.js?v=10";
+const EYE_WORKER = "eyetrack.js?v=11";
 let tracker = null;              // background worker; false = not available, analyse on the page instead
 function getTracker() {
   if (tracker !== null) return tracker;

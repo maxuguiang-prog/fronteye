@@ -81,6 +81,8 @@ Keep a separate set of phone photos, ideally from different patients, to measure
   - too dark or overexposed
   - eye not found
 
+  - a dark hole ringed entirely by skin with no visible white of the eye (a mole, a nostril, a navel, a dark object held to the skin): refused at the photo check and on uploads, so these no longer pass as an eye. A plain dark disc on a non-skin background (a coin on paper, a button on cloth) can still slip through, as it looks like a pupil in sclera.
+
   Slight blur (< 25) and a small eye (< 240 px) only get a warning. "Analyse anyway" is available but marks the result.
 - Test without a camera: `http://localhost:8765/?demo=<image url>` simulates a camera drifting into position.
   The detector test helpers are in `train/detector_harness.js`.

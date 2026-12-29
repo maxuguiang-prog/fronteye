@@ -145,9 +145,18 @@ const EyeTrack = (() => {
     }
     if (COLLECT) COLLECT.push(...[...pool].map((c) => ({ x: c.x / N, y: c.y / N, r: c.r / N, f: c.f })));
     top = best;
-    const eyeLike = top.p >= P_EYE;
+    // Reject a dark hole ringed almost entirely by skin with no colourless sclera on either side:
+    // a mole, a nostril, a navel, or a dark object held against the skin. A real eye shows bright,
+    // low-colour white (sclera) on at least one side; skin is saturated and orange-red all around.
+    const skinSides = ringMean(top.x, top.y, 1.12 * top.r, 1.7 * top.r, true, skin);
+    const satL = sideMean(top, sat, -1), satR = sideMean(top, sat, 1);
+    const redL = sideMean(top, redb, -1), redR = sideMean(top, redb, 1);
+    const satMin = Math.min(satL < 0 ? 9 : satL, satR < 0 ? 9 : satR);
+    const redbMin = Math.min(redL < 0 ? 9 : redL, redR < 0 ? 9 : redR);
+    const skinHole = lenient && skinSides >= 0.95 && satMin >= 0.25 && redbMin >= 0.15;
+    const eyeLike = top.p >= P_EYE && !skinHole;
     let conf = top.p;
-    if (!eyeLike && !(lenient && top.p >= P_DOUBT)) conf = Math.min(conf, 0.2);
+    if (!eyeLike && !(lenient && top.p >= P_DOUBT && !skinHole)) conf = Math.min(conf, 0.2);
     // too close: no sclera anywhere near the centre and the frame is mostly iris-coloured
     let tooClose = false;
     if (!eyeLike && conf <= 0.3) {
@@ -157,7 +166,7 @@ const EyeTrack = (() => {
       // a frame full of skin is a hand or a cheek, not an eye held too close
       if (tooClose && ringMean(N / 2, N / 2, 0, 0.7 * N, false, skin) > SKIN_FRAME) tooClose = false;
     }
-    return { found: eyeLike || (lenient && top.p >= P_DOUBT), eyeLike, conf, p: top.p, x: top.x / N, y: top.y / N, r: top.r / N, contrast: top.contrast,
+    return { found: (eyeLike || (lenient && top.p >= P_DOUBT)) && !skinHole, eyeLike, conf, p: top.p, x: top.x / N, y: top.y / N, r: top.r / N, contrast: top.contrast,
              support: top.score, outside: top.outside, tooClose };
   }
 
