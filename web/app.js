@@ -366,6 +366,12 @@ async function startCamera() {
   const mirror = live.facing === "user";
   v.classList.toggle("mirror", mirror);
   $("overlay").classList.toggle("mirror", mirror);
+  // selfie (front camera): no flashlight, so flood the screen white to light the eye, and say so
+  const selfie = live.facing === "user";
+  document.body.classList.toggle("selfie-lamp", selfie);
+  $("selfieNote").hidden = !selfie;
+  $("btnFlip").textContent = selfie ? "🔄 Rear camera" : "🔄 Selfie camera";
+  if (selfie) live.self = true;
   $("camWrap").hidden = false;
   $("editBox").hidden = true;
   $("gateCard").hidden = true;
@@ -395,7 +401,7 @@ async function startCamera() {
 }
 function resetTracking() {
   dropBest();
-  Object.assign(live, { recent: [], votes: [], shots: [], firstShotAt: 0, smallMs: 0, refused: null, shakeMs: 0, eyeSince: 0, zoomAt: 0, rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, openedAt: performance.now(), inView: 0, nearView: 0, maybeView: 0, copying: false, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
+  Object.assign(live, { recent: [], votes: [], shots: [], firstShotAt: 0, smallMs: 0, refused: null, shakeMs: 0, eyeSince: 0, flashFired: false, zoomAt: 0, rHist: [], committedAt: 0, focusSince: 0, glareSince: 0, noEyeSince2: 0, openedAt: performance.now(), inView: 0, nearView: 0, maybeView: 0, copying: false, guideSince: 0, seen: null, seenAt: 0, steadyUntil: 0, stableFound: 0, busy: false, prevCue: "", stable: 0,
     lastAt: performance.now(), lastFrameAt: performance.now() });
   const t = getTracker();
   if (t) t.postMessage({ reset: true }); else { EyeTrack.resetMotion(); EyeTrack.resetSearch(); }
@@ -434,6 +440,7 @@ async function setTorch(on) {
     catch (e) { if (!live.zoom) throw e; await track.applyConstraints({ advanced: [{ torch: on }] }); }
     if (on && !live.torch) live.torchOnAt = performance.now();
     live.torch = on;
+    if (on) live.flashFired = true;
   } catch (e) { live.torch = false; if (on) live.torchFailed = true; }
   $("btnTorch").textContent = live.torch ? "🔦 Flash on" : "🔦 Flash off";
 }
@@ -450,6 +457,8 @@ function stopCamera(hide = true) {
   Sound.beep(0);
   if (stream) stream.getTracks().forEach((t) => t.stop());
   stream = null;
+  document.body.classList.remove("selfie-lamp");
+  $("selfieNote").hidden = true;
   if (hide) { $("camWrap").hidden = true; Sound.stop(); }
 }
 $("btnCloseCam").onclick = () => { stopCamera(); clearPhotos(); };
@@ -1110,6 +1119,7 @@ function render(rows, warns, photos, views = 1) {
   const flagged = rows.filter((r) => r.flag).sort((a, b) => LEVEL_RANK[b.info.level] - LEVEL_RANK[a.info.level] || b.p / b.t - a.p / a.t);
   const unsure = counted.filter((r) => r.state === "unsure");
   if (photos === 1) warns = [...warns, "This result comes from a single photo, so it is less reliable than one from the live camera, which uses five."];
+  if (live.lastSrc === "camera" && !live.flashFired) warns = [...warns, "Taken without the flash (selfie camera, or the flashlight would not turn on), so it is less reliable. For the most accurate check, use the rear camera with the flashlight on."];
   else if (photos < SHOTS) warns = [...warns, `This result comes from ${photos} photos instead of ${SHOTS}, so it is less reliable. Retake it if you can.`];
   setHTML($("quality"), html`${warns.map((w) => html`<div class="warn">⚠️ ${w}</div>`)}`);
 

@@ -152,3 +152,9 @@ section[id] { scroll-margin-top: 64px; }
 /* leave the phone's processor to the live camera while it is open */
 body:has(#camWrap:not([hidden])) .scene *, body:has(#camWrap:not([hidden])) .logo::before { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+
+/* Selfie mode: the front camera has no flash, so flood the screen white to light the eye. */
+body.selfie-lamp { background: #eef3f5; }
+body.selfie-lamp main > *:not(#capture), body.selfie-lamp .top, body.selfie-lamp footer { visibility: hidden; }
+body.selfie-lamp #capture { background: #fff; box-shadow: 0 0 0 100vmax #fff; border-color: #fff; }
+body.selfie-lamp .camtools, body.selfie-lamp .hint, body.selfie-lamp #capture > h2, body.selfie-lamp .tips, body.selfie-lamp .buttons { color: #102624; }

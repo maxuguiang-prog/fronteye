@@ -87,6 +87,13 @@ Keep a separate set of phone photos, ideally from different patients, to measure
 - Test without a camera: `http://localhost:8765/?demo=<image url>` simulates a camera drifting into position.
   The detector test helpers are in `train/detector_harness.js`.
 
+## Selfie (front camera)
+The "Switch camera" button (now labelled "Selfie camera" / "Rear camera") turns the front camera on. The tracking,
+auto-capture and mirroring all work on it, but the front camera has **no flashlight**, so the app floods the screen
+white as a makeshift light (`body.selfie-lamp`) and the result carries a *less reliable* warning. The eye check was
+built and validated for the **rear camera with the flashlight on**; selfie mode is a convenience, not the accurate
+path. The same no-flash warning also appears on a rear-camera photo when the phone's torch wouldn't turn on.
+
 ## Code integrity
 Scripts are pinned with Subresource Integrity, and the model and engine wasm by SHA-256 in `app.js`, so a browser refuses altered code. **After editing `app.js`, `eyetrack.js`, `ort/ort.wasm.min.js`, `login.js`, `model.onnx` or the engine wasm, run `python tools/sri.py` and commit**, or the site won't load. See `SECURITY.md` for the repo and account lockdown (branch protection, 2FA).
 
