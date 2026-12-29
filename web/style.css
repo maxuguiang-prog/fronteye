@@ -112,6 +112,7 @@ button, .file { font: inherit; border-radius: 3px; padding: 11px 20px; border: 0
 .conds { padding-left: 18px; margin: 0; color: var(--muted); }
 .conds li { margin: 3px 0; }
 .conds b { color: var(--ink); }
+.metrics { overflow-x: auto; }
 .metrics table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .metrics th, .metrics td { text-align: right; padding: 5px 4px; border-bottom: 1px solid var(--line); }
 .metrics th:first-child, .metrics td:first-child { text-align: left; }
@@ -135,6 +136,12 @@ footer { text-align: center; color: var(--muted); font-size: 13px; padding: 20px
 .scene .ring { transform-origin: 720px 290px; animation: turn 90s linear infinite; }
 .scene .ring.back { animation-duration: 140s; animation-direction: reverse; }
 @keyframes travel { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+/* phones: menu links tall enough for a thumb, and a header that fits the smallest screens */
+@media (max-width: 760px), (pointer: coarse) {
+  .top { padding: 5px 14px; }
+  .top nav a, button.signout { display: flex; align-items: center; min-height: 44px; white-space: nowrap; }
+}
+@media (max-width: 370px) { .top nav a[href="#model"] { display: none; } }
 /* leave the phone's processor to the live camera while it is open */
 body:has(#camWrap:not([hidden])) .scene *, body:has(#camWrap:not([hidden])) .logo::before { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
