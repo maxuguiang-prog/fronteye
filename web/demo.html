@@ -1,68 +1,86 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>FrontEye — demo</title>
-  <link rel="stylesheet" href="demo.css?v=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1a24">
+<title>FrontEye — demo</title>
+<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="demo.css?v=2">
 </head>
 <body>
-  <main class="wrap">
-    <header class="hd">
-      <span class="logo" aria-hidden="true"></span>
-      <div>
-        <h1>FrontEye</h1>
-        <p class="tag">On-device AI front-of-eye screening — interactive demo</p>
-      </div>
-    </header>
+<div class="scene" aria-hidden="true">
+  <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMin slice" class="wires">
+    <path class="wire" d="M0 60C330 60 400 290 720 290"/><path class="dot d1" pathLength="100" d="M0 60C330 60 400 290 720 290"/>
+    <path class="wire" d="M0 230C330 230 400 290 720 290"/><path class="dot d2" pathLength="100" d="M0 230C330 230 400 290 720 290"/>
+    <path class="wire" d="M0 420C330 420 400 290 720 290"/><path class="dot d3" pathLength="100" d="M0 420C330 420 400 290 720 290"/>
+    <path class="wire" d="M0 610C330 610 400 290 720 290"/><path class="dot d4" pathLength="100" d="M0 610C330 610 400 290 720 290"/>
+    <path class="wire" d="M0 800C330 800 400 290 720 290"/><path class="dot d5" pathLength="100" d="M0 800C330 800 400 290 720 290"/>
+    <path class="wire" d="M720 290C1040 290 1110 140 1440 140"/><path class="dot d1" pathLength="100" d="M720 290C1040 290 1110 140 1440 140"/>
+    <path class="wire" d="M720 290C1040 290 1110 440 1440 440"/><path class="dot d2" pathLength="100" d="M720 290C1040 290 1110 440 1440 440"/>
+    <path class="wire" d="M720 290C1040 290 1110 740 1440 740"/><path class="dot d3" pathLength="100" d="M720 290C1040 290 1110 740 1440 740"/>
+  </svg>
+  <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMin slice">
+    <g class="iris">
+      <circle class="ring" cx="720" cy="290" r="165" stroke-width="80" stroke-dasharray="3 11"/>
+      <circle class="ring back" cx="720" cy="290" r="222" stroke-width="2" stroke-dasharray="40 14"/>
+      <circle cx="720" cy="290" r="112" stroke-width="2"/>
+    </g>
+  </svg>
+</div>
 
-    <div class="banner" role="note">
-      <strong>Research prototype — not a medical device and not a diagnosis.</strong>
-      These are sample photographs, not your eye. The screening runs entirely on the device, in the browser.
-      Always see an eye-care professional about your own eyes.
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true"></span>FrontEye</div>
+  <nav><a href="#how">How it works</a><a href="/login">Sign in</a></nav>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>See the screening in action.</h1>
+    <p class="lede">FrontEye checks a <strong>flashlight photo of the front of the eye</strong> for signs of corneal
+      infection and pterygium — entirely on the phone. Pick a sample below to see the model's real output.</p>
+    <p class="privacy">🔒 In the real app, eye photos never leave the phone.</p>
+    <p class="notice">⚠️ <b>Research prototype — not a medical device and not a diagnosis.</b> These are sample
+      photographs, not your eye. Always see an eye-care professional about your own eyes.</p>
+  </section>
+
+  <section class="card">
+    <h2>1 · Pick a sample eye</h2>
+    <p class="hint left">The same model used in the app analyses the photo. The result below is its real output.</p>
+    <div id="gallery" class="gallery"></div>
+  </section>
+
+  <section id="resultCard" class="card" hidden>
+    <h2>2 · Result</h2>
+    <div class="shot"><img id="shotImg" alt="Selected sample eye"></div>
+    <div id="triage" class="triage"></div>
+    <div id="bars" class="bars"></div>
+    <p class="disclaimer">Two conditions are counted (corneal infection and pterygium); the other eight are
+      experimental and never counted as a finding. This is a prompt to get an eye checked, not a diagnosis.</p>
+  </section>
+
+  <section id="how" class="card">
+    <h2>How it works</h2>
+    <div class="steps">
+      <div><span>1</span><p>Runs on your device: a small MobileNetV3 network runs in the browser with ONNX Runtime (WebAssembly). Photos never leave the phone.</p></div>
+      <div><span>2</span><p>Finds the eye, then judges it: a lightweight detector centres on the cornea, and the model scores each photo from several framings.</p></div>
+      <div><span>3</span><p>Combines the views: a condition is reported only when most views agree and it clears a per-condition threshold.</p></div>
     </div>
+  </section>
 
-    <section class="pick">
-      <h2>Pick a sample eye</h2>
-      <p class="sub">The same model used in the app analyses the photo and estimates a few conditions. Results below are the model's real output on these two photos.</p>
-      <div id="gallery" class="gallery"></div>
-    </section>
+  <section class="card">
+    <h2>About this project</h2>
+    <p>FrontEye is an open research prototype exploring private, phone-based eye screening for places where an eye
+      doctor is hard to reach. It is <b>looking for ophthalmologists and optometrists</b> to help validate it, and
+      for feedback from builders and researchers.</p>
+    <div class="buttons"><a class="primary" id="repo" href="https://github.com/maxuguiang-prog/fronteye" rel="noopener">Source on GitHub</a></div>
+  </section>
 
-    <section id="panel" class="panel" hidden>
-      <div class="shot"><img id="shotImg" alt="Selected sample eye"></div>
-      <div class="out">
-        <div id="verdict" class="verdict"></div>
-        <p id="why" class="why"></p>
-        <div id="bars" class="bars"></div>
-        <p class="note" id="expNote"></p>
-      </div>
-    </section>
-
-    <section class="how">
-      <h2>How it works</h2>
-      <ul>
-        <li><b>Runs on your device.</b> A small convolutional network (MobileNetV3) runs in the browser with ONNX Runtime (WebAssembly). Photos never leave the phone — there is no server that sees the eye.</li>
-        <li><b>Finds the eye, then judges it.</b> A lightweight detector centres on the cornea; the model then scores each photo from several framings and combines them.</li>
-        <li><b>Two conditions are "counted."</b> Corneal infection (keratitis) and pterygium are the two the model was validated on; eight more are shown as <em>experimental</em> and never counted as a finding.</li>
-        <li><b>It is a prompt, not a diagnosis.</b> A positive result means "worth getting this eye checked," and it misses cases, so a negative never rules anything out.</li>
-      </ul>
-    </section>
-
-    <section class="cta">
-      <h2>About this project</h2>
-      <p>FrontEye is an open research prototype exploring private, phone-based eye screening for places where an
-         eye doctor is hard to reach. It is <b>looking for ophthalmologists and optometrists</b> to help validate it,
-         and for feedback from builders and researchers.</p>
-      <p class="links">
-        <a id="repo" href="https://github.com/maxuguiang-prog/fronteye" rel="noopener">Source on GitHub</a>
-      </p>
-    </section>
-
-    <footer class="ft">
-      <p>Sample photographs: Frontiers in Psychology (article 759229), CC BY 4.0. Not affiliated with any clinic.
-         This page makes no diagnostic claim.</p>
-    </footer>
-  </main>
-  <script src="demo.js?v=1" integrity="sha384-5Cb/vraoWWxgdAVImCgGnr1LlS/71LBNIoOIQy1un40Cnumh8n7rTP12kmI5ffDd" crossorigin="anonymous"></script>
+  <footer class="foot">
+    <p>Sample photographs: Frontiers in Psychology (article 759229), CC BY 4.0. Not affiliated with any clinic.
+       This page makes no diagnostic claim.</p>
+  </footer>
+</main>
+<script src="demo.js?v=2" integrity="sha384-adDVF2vX+236OBwwkZSu5fWQ1A9tw/ywTK/f6PjclYisc2Hr7DbVKth6cPohuwpK" crossorigin="anonymous"></script>
 </body>
 </html>

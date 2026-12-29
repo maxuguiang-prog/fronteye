@@ -62,7 +62,8 @@ const SESSION_S = 12 * 3600, MAX_FORM = 1024;
 const OPEN_PATHS = ["/login", "/login.html", "/login.css", "/login.js", "/login-art.svg"];   // what the sign-in page needs
 // The public demo (sample photos, precomputed results) is reachable without the password. It never serves the
 // real tool's code or model, so the gate still protects the screening app itself.
-const PUBLIC_DEMO = (p) => p === "/demo" || p === "/demo.html" || p === "/demo.js" || p === "/demo.css" || p.startsWith("/samples/");
+const PUBLIC_DEMO = (p) => p === "/demo" || p === "/demo.html" || p === "/demo.js" || p === "/demo.css"
+  || p === "/style.css" || p.startsWith("/samples/");   // the demo shares the app's stylesheet (not secret)
 
 /** Signature of a session's end time. The key comes from the password hash, so a new password ends every session. */
 async function sign(expires, secret) {
