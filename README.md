@@ -87,6 +87,9 @@ Keep a separate set of phone photos, ideally from different patients, to measure
 - Test without a camera: `http://localhost:8765/?demo=<image url>` simulates a camera drifting into position.
   The detector test helpers are in `train/detector_harness.js`.
 
+## Code integrity
+Scripts are pinned with Subresource Integrity, and the model and engine wasm by SHA-256 in `app.js`, so a browser refuses altered code. **After editing `app.js`, `eyetrack.js`, `ort/ort.wasm.min.js`, `login.js`, `model.onnx` or the engine wasm, run `python tools/sri.py` and commit**, or the site won't load. See `SECURITY.md` for the repo and account lockdown (branch protection, 2FA).
+
 ## Deployment (Cloudflare Pages, free plan)
 Live at https://fronteye.pages.dev. The site is static: the model runs in the visitor's browser, so nothing needs a server.
 - **Cloudflare Pages and CDN:** Pages serves `web/` from the private GitHub repo through Cloudflare's global CDN. Settings: build command *(none)*, build output directory `web`. Every push to `main` redeploys.

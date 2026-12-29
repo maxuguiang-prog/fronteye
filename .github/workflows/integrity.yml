@@ -1,0 +1,15 @@
+# Fails if the code-integrity pins are out of date, i.e. a tracked script, the model or the engine wasm was
+# changed without re-running tools/sri.py. Turn this into a required status check in branch protection so a
+# pull request cannot merge while the pins don't match the files.
+name: integrity
+on:
+  push: { branches: [main] }
+  pull_request: { branches: [main] }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.x" }
+      - run: python tools/sri.py --check
