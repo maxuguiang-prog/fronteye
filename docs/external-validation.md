@@ -42,17 +42,12 @@ to train or tune a model, or to choose between versions.
    refuse, and counts patients per condition. It never runs the model.
 4. When collection is finished and the model is frozen, run `external_validate.py` once.
 
-**How many patients.** For a 95% margin of ±0.10, by the sensitivity you expect:
+**How many patients, and what counts as a pass.** Not set yet. A biostatistician and the clinician lead decide both before the
+protocol is registered. The number depends on the pass mark, the model's true performance, the interval method and the
+clustering of eyes within patients. There is no fixed rule such as "88 of 100".
 
-| Expected sensitivity | Patients with the condition |
-|---|---|
-| 0.90 | 35 |
-| 0.70 | 81 |
-| 0.60 | 93 |
-| Unknown (worst case, 0.50) | 97 |
-
-Plan for about 100 patients with each main condition and 100 with neither: on 35 real photos, v3 found infection in 64% and
-pterygium in 59% of tries, far below its result on SLID. The same numbers apply to specificity, counting patients without the condition.
+The clinic runs the study: its staff recruit patients, take photos and handle records. The model is run on a clinic computer, and
+the developer sees only overall results.
 
 ### Manifest
 `tools/mark_photos.html` writes this file. One row per photo; `x,y,r` is the cornea circle in pixels of the upright photo.
@@ -63,7 +58,11 @@ site1_0001_a.jpg,site1-0001,left,ophthalmologist,1510,2020,610,1,0,,0,0,1,0,0,0,
 ```
 
 ### Reading the result
-- Each condition has its own table, counted in eyes. The interval's width is set by the number of patients, since eyes of one patient are alike.
+- Each condition has its own table, counted in eyes. Photos of one eye are combined into one answer first.
+- **The interval is provisional.** It is a Wilson interval whose width is set by the number of patients, a simple stand-in for a real
+  patient-clustered method. Replace it with the method in the registered protocol before scoring any study photo.
+- Corneal infection is 1 for confirmed or presumed infection, 0 for a non-infectious ulcer, and empty if the cause is uncertain,
+  unless the clinician lead defines it differently.
 - "Unsure" counts as not detected, and is also listed separately.
 - PPV and NPV depend on how common the condition is among the patients you collected, so they don't carry over to the public.
 - The photos come from the phone's camera app and the cornea circle is marked by hand, so FrontEye's camera guidance and automatic

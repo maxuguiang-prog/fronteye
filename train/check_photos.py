@@ -3,7 +3,7 @@
 Reports unusable rows, photos that contain a location, corneas the app would find too small, and how many patients
 each condition has so far.
 
-Usage: python check_photos.py <manifest.csv> <photo_dir> [model_meta.json]
+Usage: python check_photos.py <manifest.csv> <photo_dir>
 """
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -11,7 +11,6 @@ import json
 from PIL import Image, ImageOps
 import external_validate as X
 
-TARGET = 100       # patients with, and patients without, each main condition (docs/external-validation.md)
 MAIN = ("keratitis", "pterygium")
 MIN_R = 90         # the app refuses a cornea under 180 px across
 META = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "model", "model_meta.json")
@@ -38,14 +37,14 @@ def check(manifest, photo_dir, labels):
     return rows, problems, small, count
 
 
-def main(manifest, photo_dir, meta=META):
-    with open(meta) as f:
+def main(manifest, photo_dir):
+    with open(META) as f:
         labels = json.load(f)["labels"]
     rows, problems, small, count = check(manifest, photo_dir, labels)
     print(f"{len(rows)} photos, {len({(r['patient_id'], r['eye']) for r in rows})} eyes, {len({r['patient_id'] for r in rows})} patients")
     print(f"{'condition':28s}{'patients with':>15}{'without':>9}")
     for l, (a, b) in count.items():
-        print(f"{l:28s}{a:15d}{b:9d}" + (f"   main condition, target {TARGET} of each" if l in MAIN else ""))
+        print(f"{l:28s}{a:15d}{b:9d}" + ("   main condition" if l in MAIN else ""))
     if small:
         print(f"{len(small)} photos have a cornea under {2 * MIN_R} px across, which the app would refuse: {', '.join(small[:10])}")
     if problems:
@@ -54,4 +53,4 @@ def main(manifest, photo_dir, meta=META):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:3])
