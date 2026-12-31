@@ -62,12 +62,15 @@ The rest of this document is implementation detail for working on the project.
 |---|---|
 | `web/` | The website (static). `web/model/` holds `model.onnx`, `model_meta.json`, `report.json` |
 | `train/prep.py` | SLID → resized cache + multi-label `labels.csv` + cornea circle |
-| `train/train.py` | Grouped split → stage 1 (slit lamp) → stage 2 (phone-domain fine-tune) → thresholds → ONNX export |
+| `train/train.py` | Patient split → stage 1 (slit lamp) → stage 2 (phone-domain fine-tune) → ONNX export. Never scores test images |
 | `train/crop_figs.py` | Extracts the 9 example smartphone photos from Li et al. 2025 (CC BY 4.0) as a real-phone check set |
 | `train/eval_phone.py` | Quick check of the ONNX model on real phone photos. It uses a plain centre crop, not the website's auto-centring, so its scores run lower than the site's |
-| `train/recalib.py` | Re-picks thresholds for a trained checkpoint and shows which labels fire on healthy eyes |
+| `train/freeze.py`, `train/evaluate_test.py` | Freeze the model and cut-offs, then score the test images once |
+| `train/external_validate.py` | Test the frozen model on new phone photos of new patients, per condition |
+| `train/protocol.py`, `train/confusion.py` | Shared rules (splits, checksums, saved predictions) and confusion matrices from saved predictions. Tests: `train/test_protocol.py` |
+| `docs/external-validation.md` | **The validation protocol: the order of the steps, and how to collect the photos** |
 | `train/eye_scorer.py` | Trains the small eye/not-an-eye scorer used by the live camera (23 measurements per candidate circle → 32 hidden units) from data made by `train/collect_candidates.js` (real eye photos, hands, skin, objects) |
-| `train/calibrate.py` | Sets the thresholds the way the website decides (averaged views) |
+| `train/calibrate.py` | Sets the thresholds on validation images, the way the website decides (averaged views), and saves every score |
 | `train/make_voice.py` | Records the spoken directions into `web/voice/voice.wav` with the Windows built-in voice (Windows only) and prints the `VOICE` table for `web/app.js` |
 | `train/detector_harness.js` | Dev-only detector tests. They expect the fixtures to be served at `web/_test/` |
 | `data/` | Downloaded datasets (SLID) and derived caches. `data/web_test_fixtures/` holds the test images, kept out of the served site |
@@ -84,7 +87,9 @@ The website averages five photos, each scored in two framings, and reports a con
 | 11 eyes with corneal infection: found by the website rule | 20% | 64% |
 
 So most of the drop in false alarms comes from no longer counting the eight unproven conditions, not from a better model.
-On 444 held-out SLID images rendered as phone photos, v3 finds infection with sensitivity 0.90 and specificity 0.97.
+On 444 held-out SLID images rendered as phone photos, v3 finds infection with sensitivity 0.90 (27 of 30 images) and specificity 0.97.
+That split is not by patient: SLID publishes no patient IDs, and the look-alike grouping used instead made 1,807 groups from 1,119 patients.
+The same patient can be in training and test, so these numbers may be too good. See `docs/external-validation.md` for how to fix that.
 
 The 35 real photos come from CC BY articles and were not used to train the classifier (some were used for the eye finder).
 They are not a fully independent test: v2's false alarms on them led to the choice of which conditions to count. They are also few,
@@ -105,15 +110,17 @@ averaged views (`train/calibrate.py`), and eight conditions that can't be checke
 
 ## Re-train / fine-tune with your own phone photos
 1. Put phone photos in a folder. Crop each roughly to a square centred on the cornea, with the cornea about 3/4 of the width.
-2. Write a CSV `file,keratitis,corneal_scar,cataract,pterygium,pinguecula,red_eye,subconj_hemorrhage,growth_or_spot,corneal_dystrophy,lens_implant_or_dislocation` with 1/0 values (all 0 = normal).
+2. Write a CSV `file,keratitis,corneal_scar,cataract,pterygium,pinguecula,red_eye,subconj_hemorrhage,growth_or_spot,corneal_dystrophy,lens_implant_or_dislocation` with 1/0 values (all 0 = normal), plus a `patient_id` column.
 3. Run stage 2 only, starting from the stage-1 checkpoint:
 
 ```
-python train/train.py --data data/slid_cache --out out --init out/stage1.pt --phone-csv my_phone.csv --phone-dir my_phone_imgs
+python train/train.py --data data/slid_cache --out out_v4 --patients patients.csv --init out/stage1.pt --phone-csv my_phone.csv --phone-dir my_phone_imgs
 ```
-4. Copy `out/model.onnx`, `out/model_meta.json`, `out/report.json` into `web/model/`.
+   `--init` is only sound if `stage1.pt` was trained on the same patient split. Otherwise leave it out.
+4. Run `calibrate.py`, `freeze.py` and `evaluate_test.py` on the new folder (`docs/external-validation.md`).
+5. Copy `model.onnx`, `model_meta.json` and `report.json` from it into `web/model/`.
 
-Keep a separate set of phone photos, ideally from different patients, to measure real phone accuracy.
+Keep a separate set of phone photos from different patients to measure real phone accuracy.
 
 ## Camera guidance (`web/eyetrack.js` + `web/app.js`)
 - **Live cornea tracking** at about 9 fps. A radial-symmetry circle finder looks for a dark disc with bright, near-white

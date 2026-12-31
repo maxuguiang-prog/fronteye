@@ -4,12 +4,14 @@ Stage 1  : ImageNet MobileNetV3 -> SLID slit-lamp images (moderate augmentation)
 Stage 2  : fine-tune on the same images rendered as *simulated phone-flashlight photos*
            (white-balance shift, flash glare, defocus, low resolution, JPEG, noise, vignette),
            optionally mixed with REAL labelled phone photos (--phone-csv), lower LR.
-Splits   : SLID has no patient IDs, so near-duplicate images (same eye) are grouped by
-           ImageNet-feature similarity and whole groups go to train/val/test.
-Outputs  : out/model.onnx, out/model_meta.json (labels, thresholds, preprocessing), out/report.json
+Splits   : by patient, from --patients (CSV: file,patient_id). SLID publishes no patient IDs, so ask its authors.
+           --lookalike-split is the old stand-in: it groups similar-looking images, and can NOT keep a patient
+           in one split (it makes 1,807 groups from SLID's 1,119 patients).
+Outputs  : out/model.onnx, out/model_meta.json (labels, thresholds, preprocessing), out/splits.csv, out/val_report.json
+Next     : calibrate.py (cut-offs) -> freeze.py -> evaluate_test.py. Test images are never scored here.
 
 Usage:
-  python train.py --data ../data/slid_cache --out ../out [--phone-csv my_phone.csv --phone-dir imgs]
+  python train.py --data ../data/slid_cache --out ../out --patients patients.csv [--phone-csv my_phone.csv --phone-dir imgs]
 """
 import argparse, csv, io, json, math, os, random, time
 import numpy as np
@@ -17,6 +19,7 @@ import torch, torch.nn as nn, torch.nn.functional as F
 from PIL import Image, ImageDraw, ImageFilter
 import timm
 from sklearn.metrics import roc_auc_score
+import protocol
 
 SIZE = 256
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
@@ -53,13 +56,15 @@ def load_phone_csv(path, img_dir, labels):
     items = []
     with open(path) as f:
         for r in csv.DictReader(f):
+            if not (r.get("patient_id") or "").strip():
+                raise SystemExit(f"{path}: every photo needs a patient_id, so these patients can be kept out of later tests")
             im = Image.open(os.path.join(img_dir, r["file"])).convert("RGB")
             k = 512 / max(im.size)
             im = im.resize((round(im.width * k), round(im.height * k)), Image.BICUBIC)
             w, h = im.size
             items.append(dict(file=r["file"], img=im, cx=w / 2, cy=h / 2, r=min(w, h) / 3,
                               y=np.array([float(r.get(l, 0) or 0) for l in labels], np.float32),
-                              real_phone=True))
+                              real_phone=True, patient=r["patient_id"].strip()))
     return items
 
 
@@ -157,7 +162,7 @@ class EyeDS(torch.utils.data.Dataset):
 
 # ----------------------------------------------------------------------------- grouping split
 @torch.no_grad()
-def group_split(items, labels, seed=0, target_groups=1400):
+def lookalike_groups(items, target_groups=1400):
     m = pretrained(num_classes=0).eval()
     ds = EyeDS(items, "eval")
     dl = torch.utils.data.DataLoader(ds, batch_size=64, num_workers=0)
@@ -201,6 +206,19 @@ def group_split(items, labels, seed=0, target_groups=1400):
     if max(map(len, groups)) >= 0.03 * n:   # lo hit the giant-group limit: use the last safe threshold
         thr, groups = hi, make_groups(hi)
     print(f"group threshold {thr:.3f}; largest group {max(map(len, groups))}")
+    return groups
+
+
+def patient_groups(ids):
+    g = {}
+    for i, p in enumerate(ids):
+        g.setdefault(p, []).append(i)
+    return list(g.values())
+
+
+def assign_split(groups, items, labels, seed=0):
+    """Whole groups go to train/val/test (about 70/15/15 for every label)."""
+    n = len(items)
     # greedy stratified assignment: rarest label first, keep ~70/15/15 per label
     rng = random.Random(seed)
     rng.shuffle(groups)
@@ -327,6 +345,9 @@ def main():
     ap.add_argument("--epochs2", type=int, default=6)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--phone-csv")
+    how = ap.add_mutually_exclusive_group(required=True)
+    how.add_argument("--patients", help="CSV with file,patient_id for every image: split by patient")
+    how.add_argument("--lookalike-split", action="store_true", help="no patient IDs: split by similar-looking images (not patient-safe)")
     ap.add_argument("--phone-dir")
     ap.add_argument("--init", help="start from an existing checkpoint (skip stage 1)")
     ap.add_argument("--weights", help="local ImageNet weights file for the backbone")
@@ -335,12 +356,26 @@ def main():
     WEIGHTS = a.weights
     torch.manual_seed(0); random.seed(0); np.random.seed(0)
     os.makedirs(a.out, exist_ok=True)
+    protocol.refuse_if_frozen(a.out)
 
     labels, items = load_table(a.data)
-    split = group_split(items, labels)
+    files = [it["file"] for it in items]
+    real = load_phone_csv(a.phone_csv, a.phone_dir, labels) if a.phone_csv else []
+    if a.patients:
+        ids = protocol.load_patients(a.patients, files)
+        groups = patient_groups(ids)
+    else:
+        print("WARNING: splitting by look-alike images. The same patient can be in training and test.")
+        groups, ids = lookalike_groups(items), [None] * len(items)
+        for k, g in enumerate(groups):
+            for i in g:
+                ids[i] = f"lookalike-{k:04d}"
+    split = assign_split(groups, items, labels)
+    source = "patient" if a.patients else "lookalike"
+    protocol.write_splits(a.out, files + [it["file"] for it in real], split + ["train"] * len(real),
+                          ids + [it["patient"] for it in real], [source] * len(files) + ["patient"] * len(real))
     tr = [it for it, s in zip(items, split) if s == "train"]
     va = [it for it, s in zip(items, split) if s == "val"]
-    te = [it for it, s in zip(items, split) if s == "test"]
     with open(os.path.join(a.out, "split.json"), "w") as f:
         json.dump({it["file"]: s for it, s in zip(items, split)}, f)
 
@@ -355,13 +390,10 @@ def main():
     else:
         fit(model, tr, "train", a.epochs1, 1.5e-3, pos_weight, a.workers, "stage1-slitlamp")
         torch.save(model.state_dict(), ck1)
-    P1c, Yt = predict(model, te, "eval")
-    P1p, _ = predict(model, te, "phone_eval")
 
     # stage 2: phone-domain fine-tuning (simulated phone photos + any real phone photos)
     tr2 = list(tr)
-    if a.phone_csv:
-        real = load_phone_csv(a.phone_csv, a.phone_dir, labels)
+    if real:
         tr2 += real * 4  # oversample real phone images
         print("real phone images added:", len(real))
     fit(model, tr2, "phone_train", a.epochs2, 4e-4, pos_weight, a.workers, "stage2-phone")
@@ -370,23 +402,10 @@ def main():
     # thresholds on validation (phone-simulated); keratitis tuned for high sensitivity
     Pv, Yv = predict(model, va, "phone_eval")
     thr = pick_thresholds(Pv, Yv, labels, {"keratitis": 0.90})
-    P2c, _ = predict(model, te, "eval")
-    P2p, _ = predict(model, te, "phone_eval")
-    report = dict(
-        n=dict(train=len(tr), val=len(va), test=len(te)),
-        thresholds=thr,
-        stage1_test_slitlamp=metrics(P1c, Yt, labels, {l: 0.5 for l in labels}),
-        stage1_test_phone_sim=metrics(P1p, Yt, labels, {l: 0.5 for l in labels}),
-        stage2_test_slitlamp=metrics(P2c, Yt, labels, thr),
-        stage2_test_phone_sim=metrics(P2p, Yt, labels, thr),
-    )
-    with open(os.path.join(a.out, "report.json"), "w") as f:
-        json.dump(report, f, indent=1)
-    for k in ["stage1_test_slitlamp", "stage1_test_phone_sim", "stage2_test_slitlamp", "stage2_test_phone_sim"]:
-        m = report[k]
-        print(f"{k}: macroAUC {m['_macro_auc']:.3f}  keratitis AUC {m['keratitis']['auc']:.3f} "
-              f"sens {m['keratitis']['sensitivity']:.2f} spec {m['keratitis']['specificity']:.2f}  "
-              f"any-abnormal sens {m['_any_abnormal']['sensitivity']:.2f} spec {m['_any_abnormal']['specificity']:.2f}")
+    report = dict(n={k: split.count(k) for k in ("train", "val", "test")}, thresholds=thr, val_phone_sim=metrics(Pv, Yv, labels, thr))
+    protocol.dump(os.path.join(a.out, "val_report.json"), report)
+    m = report["val_phone_sim"]
+    print(f"validation: macroAUC {m['_macro_auc']:.3f}  keratitis AUC {m['keratitis']['auc']:.3f}")
 
     # export
     model.eval()
