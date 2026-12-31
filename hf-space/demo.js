@@ -6,7 +6,7 @@
 var SAMPLES = [
   {
     "id": "clear",
-    "img": "samples/eye-clear.jpg",
+    "img": "eye-clear.jpg",
     "label": "Example A — a clear eye",
     "cls": "ok",
     "head": "No sign of infection or pterygium found",
@@ -117,7 +117,7 @@ var SAMPLES = [
   },
   {
     "id": "pterygium",
-    "img": "samples/eye-pterygium.jpg",
+    "img": "eye-pterygium.jpg",
     "label": "Example B — a pterygium",
     "cls": "soon",
     "head": "Signs worth an eye exam",
