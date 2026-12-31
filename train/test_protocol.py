@@ -139,3 +139,17 @@ def test_external_validation_end_to_end(frozen, tmp_path):
 def test_unusable_external_rows_are_refused(frozen, tmp_path, row, why):
     with pytest.raises(SystemExit, match=why):
         X.main(str(frozen), write(tmp_path / "m.csv", [HEAD, row]), photos(tmp_path), str(tmp_path / "ext"))
+
+
+def test_check_photos_counts_patients_and_finds_locations(frozen, tmp_path):
+    import check_photos as K
+    d, c = photos(tmp_path), ["ophthalmologist", 50, 50, 15]
+    m = write(tmp_path / "m.csv", [HEAD, ["a1.png", "S1", "left", *c, 1, 0], ["a2.png", "S1", "right", *c, 1, ""], ["b.png", "S2", "left", *c, 0, 0]])
+    rows, problems, small, count = K.check(m, d, L)
+    assert count == dict(keratitis=(1, 1), pterygium=(0, 2)) and not problems and len(small) == 3
+    e = Image.Exif()
+    e.get_ifd(0x8825)[1] = "N"
+    Image.new("RGB", (100, 100)).save(os.path.join(d, "g.jpg"), exif=e)
+    m = write(tmp_path / "n.csv", [HEAD, ["g.jpg", "S1", "left", "optometrist", 500, 50, 95, 1, 0]])
+    _, problems, small, _ = K.check(m, d, L)
+    assert "GPS" in problems[0] and "outside" in problems[1] and not small

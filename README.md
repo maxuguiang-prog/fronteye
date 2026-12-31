@@ -67,6 +67,7 @@ The rest of this document is implementation detail for working on the project.
 | `train/eval_phone.py` | Quick check of the ONNX model on real phone photos. It uses a plain centre crop, not the website's auto-centring, so its scores run lower than the site's |
 | `train/freeze.py`, `train/evaluate_test.py` | Freeze the model and cut-offs, then score the test images once |
 | `train/external_validate.py` | Test the frozen model on new phone photos of new patients, per condition |
+| `tools/mark_photos.html`, `train/check_photos.py` | For the external study: mark photos and enter diagnoses offline, and check each batch without running the model |
 | `train/protocol.py`, `train/confusion.py` | Shared rules (splits, checksums, saved predictions) and confusion matrices from saved predictions. Tests: `train/test_protocol.py` |
 | `docs/external-validation.md` | **The validation protocol: the order of the steps, and how to collect the photos** |
 | `train/eye_scorer.py` | Trains the small eye/not-an-eye scorer used by the live camera (23 measurements per candidate circle → 32 hidden units) from data made by `train/collect_candidates.js` (real eye photos, hands, skin, objects) |

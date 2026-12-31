@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Study photos must not leave this computer: the policy below blocks every network request. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>FrontEye: mark study photos</title>
+<style>
+:root { color-scheme: light; --ink: #1c2422; --line: #c9d1ce; --act: #0b6b57; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.45 system-ui, sans-serif; color: var(--ink); background: #f5f7f6; }
+header { padding: 14px 20px; background: #fff; border-bottom: 1px solid var(--line); }
+h1 { font-size: 19px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 0 0 8px; }
+p { margin: 4px 0; } .hint { color: #51605b; font-size: 14px; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 18px; padding: 18px 20px; }
+@media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+canvas { display: block; max-width: 100%; background: #222; cursor: crosshair; touch-action: none; }
+fieldset, .box { border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 12px; margin: 0 0 12px; }
+label.row { display: grid; grid-template-columns: 1fr 160px; gap: 8px; align-items: center; margin: 5px 0; }
+input, select, button { font: inherit; padding: 6px 8px; min-height: 36px; border: 1px solid #8b9994; border-radius: 5px; background: #fff; color: inherit; max-width: 100%; }
+button { cursor: pointer; } button.main { background: var(--act); border-color: var(--act); color: #fff; }
+:focus-visible { outline: 3px solid #e0a100; outline-offset: 1px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+#todo { color: #9a2a12; font-weight: 600; min-height: 1.5em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mark study photos</h1>
+  <p>Photos stay on this computer. Nothing is uploaded or saved until you download the list.</p>
+  <div class="bar">
+    <label>Photos <input type="file" id="files" accept="image/jpeg,image/png" multiple></label>
+    <label>Continue an earlier list (optional) <input type="file" id="old" accept=".csv"></label>
+    <button id="save" class="main" disabled>Download manifest.csv</button>
+  </div>
+</header>
+<main>
+  <section>
+    <div class="bar"><button id="prev">Previous</button><button id="next">Next</button><span id="pos">Choose photos to begin.</span></div>
+    <canvas id="cv" width="900" height="560" tabindex="0" aria-label="Photo. Drag from the centre of the cornea to its edge. Arrow keys move the circle, plus and minus resize it."></canvas>
+    <p class="hint">Drag from the <b>centre of the coloured part of the eye</b> out to its edge, so the circle fits the cornea. Arrow keys move the circle; + and − resize it.</p>
+    <p id="todo" role="status"></p>
+  </section>
+  <form id="form" onsubmit="return false">
+    <fieldset><legend><b>Patient and eye</b></legend>
+      <label class="row">Patient code <input id="patient_id" autocomplete="off" placeholder="site1-0001"></label>
+      <label class="row">Eye <select id="eye"><option value="">Choose</option><option value="right">Patient's right</option><option value="left">Patient's left</option></select></label>
+      <label class="row">Diagnosed by <select id="diagnosed_by"><option value="">Choose</option><option>ophthalmologist</option><option>optometrist</option></select></label>
+      <p class="hint">Use a study code. Never a name, birth date or hospital number.</p>
+    </fieldset>
+    <fieldset><legend><b>Diagnosis from the case form</b></legend>
+      <div id="conds"></div>
+      <p class="hint">Copied to the other photos of the same eye. Leave "Not assessed" if the clinician didn't check for it.</p>
+    </fieldset>
+  </form>
+</main>
+<script>
+"use strict";
+const CONDS = { keratitis: "Corneal infection", corneal_scar: "Corneal scar", cataract: "Cataract", pterygium: "Pterygium", pinguecula: "Pinguecula",
+  red_eye: "Red eye", subconj_hemorrhage: "Subconjunctival haemorrhage", growth_or_spot: "Growth or spot", corneal_dystrophy: "Corneal dystrophy",
+  lens_implant_or_dislocation: "Lens implant or dislocation" };
+const COLS = ["file", "patient_id", "eye", "diagnosed_by", "x", "y", "r", ...Object.keys(CONDS)], WHO = ["patient_id", "eye", "diagnosed_by"];
+const MIN_R = 90;                    // the app refuses a cornea under 180 px across
+const copied = new WeakSet();         // photos whose diagnosis came from another photo of the same eye
+const $ = (id) => document.getElementById(id), cv = $("cv"), g = cv.getContext("2d");
+let photos = [], rows = new Map(), at = -1, img = null, scale = 1, drag = null, dirty = false, turn = 0;
+
+for (const [k, name] of Object.entries(CONDS)) {
+  const l = document.createElement("label"), s = document.createElement("select");
+  l.className = "row"; l.append(name, s); s.id = k;
+  for (const [v, t] of [["", "Not assessed"], ["1", "Present"], ["0", "Absent"]]) s.add(new Option(t, v));
+  $("conds").append(l);
+}
+const blank = (file) => Object.fromEntries(COLS.map((c) => [c, c === "file" ? file : ""]));
+const cur = () => rows.get(photos[at] && photos[at].name);
+const sameEye = (a, b) => a.patient_id && a.eye && a.patient_id === b.patient_id && a.eye === b.eye;
+
+function missing(r) {
+  const m = [];
+  if (!r.r) m.push("mark the cornea");
+  if (!r.patient_id) m.push("patient code");
+  if (!r.eye) m.push("eye");
+  if (!r.diagnosed_by) m.push("diagnosed by");
+  if (Object.keys(CONDS).every((c) => r[c] === "")) m.push("at least one diagnosis");
+  return m;
+}
+function status() {
+  const r = cur(), done = photos.filter((p) => !missing(rows.get(p.name)).length).length;
+  $("pos").textContent = r ? `Photo ${at + 1} of ${photos.length}: ${r.file} (${done} complete)` : "Choose photos to begin.";
+  const m = r ? missing(r) : [];
+  $("todo").textContent = m.length ? "Still needed: " + m.join(", ") : r && +r.r < MIN_R ? "Cornea is under 180 pixels across: the app would refuse this photo." : "";
+  $("save").disabled = !rows.size;
+}
+function draw() {
+  if (!img) return;
+  g.drawImage(img, 0, 0, cv.width, cv.height);
+  const r = cur();
+  if (!r || !r.r) return;
+  for (const [w, c] of [[5, "#000"], [2, "#ffe14d"]]) {
+    g.lineWidth = w; g.strokeStyle = c; g.beginPath(); g.arc(r.x * scale, r.y * scale, r.r * scale, 0, 7); g.stroke();
+    g.beginPath(); g.moveTo(r.x * scale - 7, r.y * scale); g.lineTo(r.x * scale + 7, r.y * scale); g.moveTo(r.x * scale, r.y * scale - 7); g.lineTo(r.x * scale, r.y * scale + 7); g.stroke();
+  }
+}
+async function show(i) {
+  if (!photos[i]) return;
+  const mine = ++turn, im = new Image(), url = URL.createObjectURL(photos[i]);
+  at = i; img = null; drag = null;
+  for (const c of [...WHO, ...Object.keys(CONDS)]) $(c).value = cur()[c];
+  status();
+  im.src = url;
+  try { await im.decode(); } catch (_) { if (mine === turn) { g.clearRect(0, 0, cv.width, cv.height); $("todo").textContent = "This file can't be opened as a photo."; } return; }
+  finally { URL.revokeObjectURL(url); }
+  if (mine !== turn) return;
+  img = im;                          // width and height are of the upright photo, as external_validate.py expects
+  scale = Math.min(1, 1200 / im.naturalWidth, 900 / im.naturalHeight);
+  cv.width = Math.round(im.naturalWidth * scale); cv.height = Math.round(im.naturalHeight * scale);
+  draw(); status();
+}
+function setCircle(x, y, r) { Object.assign(cur(), { x: Math.round(x), y: Math.round(y), r: Math.max(1, Math.round(r)) }); dirty = true; draw(); status(); }
+const point = (e) => { const b = cv.getBoundingClientRect(), k = cv.width / b.width / scale; return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
+cv.onpointerdown = (e) => { if (img) { drag = point(e); cv.setPointerCapture(e.pointerId); } };
+cv.onpointermove = (e) => { if (drag) { const p = point(e), r = Math.hypot(p[0] - drag[0], p[1] - drag[1]); if (r > 4) setCircle(...drag, r); } };
+cv.onpointerup = cv.onpointercancel = () => { drag = null; };
+cv.onkeydown = (e) => {
+  const r = cur(), s = 2 / scale, d = { ArrowLeft: [-s, 0, 0], ArrowRight: [s, 0, 0], ArrowUp: [0, -s, 0], ArrowDown: [0, s, 0], "+": [0, 0, s], "=": [0, 0, s], "-": [0, 0, -s] }[e.key];
+  if (!d || !img) return;
+  e.preventDefault();
+  const c = r.r ? [+r.x, +r.y, +r.r] : [img.naturalWidth / 2, img.naturalHeight / 2, Math.min(img.naturalWidth, img.naturalHeight) / 4];
+  setCircle(c[0] + d[0], c[1] + d[1], c[2] + d[2]);
+};
+$("form").onchange = (e) => {
+  const r = cur(), k = e.target.id;
+  if (!r) return;
+  r[k] = e.target.value.trim(); dirty = true;
+  const twin = [...rows.values()].find((o) => o !== r && sameEye(o, r));
+  if (k === "patient_id" || k === "eye") {      // joins an eye already described; a corrected code must not keep the other patient's diagnosis
+    if (twin || copied.has(r)) for (const c of ["diagnosed_by", ...Object.keys(CONDS)]) { r[c] = twin ? twin[c] : ""; $(c).value = r[c]; }
+    twin ? copied.add(r) : copied.delete(r);
+  }
+  else for (const o of rows.values()) if (sameEye(o, r)) o[k] = r[k];      // one eye, one diagnosis
+  status();
+};
+$("prev").onclick = () => show(at - 1); $("next").onclick = () => show(at + 1);
+$("files").onchange = (e) => {
+  photos = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  for (const p of photos) if (!rows.has(p.name)) rows.set(p.name, blank(p.name));
+  show(0);
+};
+function parse(text) {               // CSV with optional quotes
+  const out = [[]]; let f = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { f += c; i++; } else if (c === '"') q = false; else f += c; }
+    else if (c === '"') q = true;
+    else if (c === "," || c === "\n") { out[out.length - 1].push(f); f = ""; if (c === "\n") out.push([]); }
+    else if (c !== "\r") f += c;
+  }
+  out[out.length - 1].push(f);
+  return out.filter((r) => r.length > 1);
+}
+$("old").onchange = async (e) => {
+  if (!e.target.files[0]) return;
+  const [head, ...body] = parse((await e.target.files[0].text()).replace(/^\uFEFF/, ""));
+  if (!head || COLS.some((c) => !head.includes(c))) { $("todo").textContent = "That file is not a manifest made by this page."; return; }
+  for (const b of body) { const r = Object.fromEntries(COLS.map((c) => [c, b[head.indexOf(c)] || ""])); rows.set(r.file, r); }
+  if (at >= 0) show(at); else status();
+};
+$("save").onclick = () => {
+  const q = (v) => (/[",\r\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([[COLS, ...[...rows.values()].map((r) => COLS.map((c) => q(r[c])))].map((r) => r.join(",")).join("\r\n") + "\r\n"], { type: "text/csv" }));
+  a.download = "manifest.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); dirty = false;
+};
+addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
+</script>
+</body>
+</html>
