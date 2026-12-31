@@ -48,8 +48,9 @@ Vanilla **HTML / CSS / JavaScript** (no framework, no build step) · **ONNX Runt
 the password gate. No backend and no database — everything runs on the device.
 
 ## License & credits
-Sample photos in `web/samples/` are from Frontiers in Psychology (article 759229), CC BY 4.0. The code
-has no open-source license yet; add one before others reuse it.
+The source code is released under the **MIT license** (see [`LICENSE`](LICENSE)). Sample photos in
+`web/samples/` are from Frontiers in Psychology (article 759229), CC BY 4.0. The model weights derive from
+third-party datasets (see Data sources) with their own terms.
 
 ---
 

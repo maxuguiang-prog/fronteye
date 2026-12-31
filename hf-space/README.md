@@ -5,7 +5,7 @@ colorFrom: green
 colorTo: indigo
 sdk: static
 pinned: false
-license: other
+license: mit
 short_description: On-device front-of-eye screening demo (research prototype)
 ---
 
@@ -20,4 +20,4 @@ sample photos.
 - Live app (password-gated): https://fronteye.pages.dev
 - Source: https://github.com/maxuguiang-prog/fronteye
 
-Sample photos: Frontiers in Psychology (article 759229), CC BY 4.0.
+Code: MIT license. Sample photos: Frontiers in Psychology (article 759229), CC BY 4.0.
