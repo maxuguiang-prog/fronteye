@@ -1210,7 +1210,7 @@ setHTML($("condList"), html`${Object.entries(COND).map(([l, c]) => html`<li><b>$
       const rc = await fetchJSON("model/real_phone_check.json?v=3"), pc = (v) => (isNum(v, 0, 1) ? Math.round(100 * v) + "%" : "–");
       real = html`<p class="small"><b>Real photos from published articles (${count(rc.photos)} eyes, not used in training this model):</b> of ${count(rc.healthy.eyes)} healthy eyes, ${pc(rc.healthy.flagged)} were wrongly flagged and ${pc(rc.healthy.unclear)} came back as not clear. Pterygium was found in ${pc(rc.pterygium.found)} of tries on ${count(rc.pterygium.eyes)} eyes, corneal infection in ${pc(rc.keratitis.found)} of tries on ${count(rc.keratitis.eyes)} eyes. So about one in three is missed: a clear result never rules out disease. This is a small check, not a clinical trial, and earlier results on these photos helped decide which conditions are counted.</p>`;
     } catch (_) {}
-    setHTML($("metrics"), html`<table><caption>Held-out test set (${count(rep.n && rep.n.test)} images, eyes not seen in training). Sens/Spec at the app's thresholds, on simulated phone photos.</caption>
+    setHTML($("metrics"), html`<table><caption>Held-out test set (${count(rep.n && rep.n.test)} images not used in training; some may show the same eye or patient as a training image). Sens/Spec at the app's thresholds, on simulated phone photos.</caption>
       <tr><th>Condition</th><th>n</th><th>AUC slit-lamp</th><th>AUC phone-sim</th><th>Sens</th><th>Spec</th></tr>${rows}
       <tr><td><b>Any abnormality</b></td><td></td><td></td><td></td><td>${f(m._any_abnormal.sensitivity)}</td><td>${f(m._any_abnormal.specificity)}</td></tr></table>${real}`);
   } catch (e) {
