@@ -1,0 +1,30 @@
+/* Demo-only additions. The theme, scene, logo, cards, buttons, triage and bars all come from style.css,
+ * so the demo matches the app. Variables (--teal, --card, ...) are defined there. */
+
+.notice {
+  background: var(--urgent-bg); color: var(--urgent); border: 1px solid var(--urgent);
+  border-radius: 3px; padding: 10px 14px; margin: 18px auto 0; max-width: 560px; font-size: 14px; text-align: left;
+}
+.notice b { color: var(--ink); }
+.hint.left { text-align: left; margin: 0 0 12px; }
+
+/* sample gallery */
+.gallery { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sample {
+  position: relative; background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  overflow: hidden; padding: 0; text-align: left; color: inherit; font: inherit; cursor: pointer;
+  transition: border-color .15s, transform .15s;
+}
+.sample:hover { border-color: var(--teal); transform: translateY(-2px); }
+.sample.on { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(92, 236, 180, .35); }
+.sample img { width: 100%; height: 128px; object-fit: cover; display: block; }
+.sample .lab { display: block; padding: 8px 10px; font-size: 13px; color: var(--muted); }
+
+/* selected eye */
+.shot { text-align: center; margin: 4px 0 14px; }
+.shot img { width: 100%; max-width: 320px; border-radius: 12px; }
+
+.foot { margin: 28px 0 48px; border-top: 1px solid var(--line); padding-top: 14px; }
+.foot p { color: var(--muted); font-size: 13px; }
+
+main { max-width: 760px; margin: 0 auto; padding: 0 16px; }
