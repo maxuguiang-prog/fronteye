@@ -162,7 +162,8 @@
     <p>Trained on <b>SLID</b> (Xu et al., <i>Front. Digit. Health</i> 2025): 2,617 slit-lamp images from 1,119 patients,
       labelled by ophthalmologists. A second training stage adapted it to phone flashlight photos by simulating
       them: colour shift, flash glare, light fall-off, defocus, low resolution, compression and noise.
-      The data was split so that photos of the same eye never appear in both training and test sets.</p>
+      SLID has no patient IDs, so similar-looking photos were grouped and each group kept in one set. Photos of the same
+      eye or patient may still appear in both training and test sets, which could make the results below look better than they are.</p>
     <div id="metrics" class="metrics">Loading test results…</div>
     <p class="small"><b>Limits:</b> No labelled phone photo dataset was publicly available. The EyeHealer
       (Cai et al. 2021), UCSI/MOSAIC (Li et al. 2025) and CorneAI iPhone 13 Pro (Maehara et al. 2025) sets are available
@@ -176,7 +177,7 @@
 
 <script src="ort/ort.wasm.min.js?v=1" integrity="sha384-6hgW9I+eQKl5CrHLstudPd4L3E2eTYHm+qNKvf4pI+RZnfBJILOHAiaalHV+trgG" crossorigin="anonymous"></script>
 <script src="eyetrack.js?v=11" integrity="sha384-0jxg3Y4EgoJupboMStdVWPvGjJwSdlEBJIKYbkUl2jGhXe89Xs1uoejXBTKiP0DU" crossorigin="anonymous"></script>
-<script src="app.js?v=19" integrity="sha384-j3rkt5SSDympRM2djuGinhRloLM7kTIoT8XgcWzdLfy1Zz8jzK/3XEz2oYK8zSiu" crossorigin="anonymous"></script>
+<script src="app.js?v=20" integrity="sha384-VWmInNGLfbiw0g93LVEIDLfSzmrAaem/RkohMn9ADJ4BMNoGfYbau6s3vszoy0sF" crossorigin="anonymous"></script>
   <div id="screenFlash" hidden><span>Taking the photo — hold still</span></div>
 </body>
 </html>
